@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JustTell app preview</title>
+<meta name="claude:search" content="A working preview of JustTell, a phone app that turns what you write into to-do tasks. Sign in with any address, type a task in one of 12 languages, switch the connection off and on, and open a second phone to watch both stay in step. Shows the app in a phone frame on a blue ground. Also known as a to-do list, task manager or reminder app demo.">
+<style>
+@font-face{font-family:Inter;font-weight:400;src:url(app/fonts/Inter_400Regular.ttf)}
+@font-face{font-family:Inter;font-weight:600;src:url(app/fonts/Inter_600SemiBold.ttf)}
+:root{color-scheme:light dark;--ground:light-dark(#3150e6,#1c2f94);--deep:light-dark(#2440c4,#15236f);--on:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--ground);color:var(--on);font:400 16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:40px 64px;min-height:100vh;padding:32px 28px}
+.about{width:340px}
+h1{font-weight:600;font-size:46px;line-height:1.05;letter-spacing:-.025em;margin:0 0 12px}
+.lead{font-size:19px;line-height:1.45;margin:0 0 28px}
+ol{margin:0 0 28px;padding:0;list-style:none;display:grid;gap:14px}
+li{padding-inline-start:18px;border-inline-start:2px solid #ffffff80}
+.note{font-size:14px;margin:18px 0 0;opacity:.9}
+.tools{display:flex;flex-wrap:wrap;gap:10px}
+button{font:600 15px/1.2 Inter,system-ui,sans-serif;color:var(--on);background:var(--deep);border:0;border-radius:12px;min-height:44px;padding:10px 16px;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.main{background:#fff;color:#2440c4}
+.phones{display:flex;flex-wrap:wrap;gap:32px;justify-content:center}
+.phone{display:grid;gap:12px;justify-items:center}
+.frame{width:392px;height:min(820px,calc(100vh - 112px));min-height:560px;padding:10px;border-radius:52px;background:#0c0d14;box-shadow:0 30px 60px -20px #0009}
+iframe{display:block;width:100%;height:100%;border:0;border-radius:42px;background:light-dark(#fff,#121215)}
+.net{display:inline-flex;align-items:center;gap:10px}
+.net i{width:36px;height:22px;border-radius:11px;background:#ffffff40;padding:3px;transition:background .15s}
+.net i::before{content:"";display:block;width:16px;height:16px;border-radius:8px;background:#fff;transition:transform .15s}
+.net[aria-checked=true] i{background:#37c27a}.net[aria-checked=true] i::before{transform:translateX(14px)}
+@media(max-width:860px){
+  html,body{height:100%}body{overflow:hidden}
+  main{display:flex;flex-direction:column;flex-wrap:nowrap;gap:0;padding:0;height:100dvh;min-height:0}
+  .about{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 6px 16px}
+  h1{font-size:17px;letter-spacing:-.01em;margin:0}.lead,ol,.note,#second{display:none}
+  .phones,.phone,.frame{width:100%;flex:1;display:flex;flex-direction:column;gap:0}
+  .phone{position:relative}.frame{height:auto;min-height:0;padding:0;border-radius:0;box-shadow:none;background:none}
+  iframe{flex:1;border-radius:0}.phone .net{position:fixed;top:6px;right:124px}#reset{min-width:108px}
+  button{font-size:14px;padding:8px 12px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <section class="about">
+    <h1>JustTell</h1>
+    <p class="lead">Say what you need to do. It becomes a task.</p>
+    <ol>
+      <li>Sign in with any email address or phone number. Nothing is sent: the code appears on the screen.</li>
+      <li>Write “Call Ana tomorrow at 5pm”, or the same in Urdu, Hindi, Arabic, Spanish and seven other languages.</li>
+      <li>Switch the phone offline, change some tasks, then go back online.</li>
+      <li>Open a second phone, sign in with the same address, and watch both stay in step.</li>
+    </ol>
+    <div class="tools">
+      <button id="second" class="main" type="button">Open a second phone</button>
+      <button id="reset" type="button">Start over</button>
+    </div>
+    <p class="note">This preview keeps everything in this browser. Reminders and alarms only ring in the installed app.</p>
+  </section>
+  <section class="phones" id="phones" aria-label="The app"></section>
+</main>
+<script>
+{
+  const phones = document.getElementById('phones'), second = document.getElementById('second'), reset = document.getElementById('reset');
+  const add = (name) => {
+    const box = document.createElement('div'); box.className = 'phone';
+    const frame = document.createElement('div'); frame.className = 'frame';
+    const app = Object.assign(document.createElement('iframe'), { name, title: name === 'one' ? 'JustTell' : 'JustTell on a second phone', src: 'app/index.html' });
+    const net = document.createElement('button'); net.type = 'button'; net.className = 'net'; net.setAttribute('role', 'switch');
+    let online = true;
+    const show = () => { net.setAttribute('aria-checked', online); net.innerHTML = `<i></i>${online ? 'Online' : 'Offline'}`; };
+    const apply = () => { const w = app.contentWindow; w.previewOffline = !online; w.dispatchEvent(new w.Event(online ? 'online' : 'offline')); w.navigator.connection?.dispatchEvent(new w.Event('change')); };
+    net.onclick = () => { online = !online; show(); apply(); };
+    app.onload = () => { if (!online) apply(); };
+    show(); frame.append(app); box.append(frame, net); phones.append(box);
+    return box;
+  };
+  let other = null, sure = 0;
+  add('one');
+  second.onclick = () => {
+    if (other) { other.remove(); other = null; } else other = add('two');
+    second.textContent = other ? 'Close the second phone' : 'Open a second phone';
+  };
+  reset.onclick = () => {
+    if (!sure) { reset.textContent = 'Erase all?'; sure = setTimeout(() => { sure = 0; reset.textContent = 'Start over'; }, 4000); return; }
+    clearTimeout(sure); sure = 0; reset.textContent = 'Start over';
+    const two = Boolean(other); phones.replaceChildren(); other = null;
+    try { Object.keys(localStorage).filter((k) => k.startsWith('jt.')).forEach((k) => localStorage.removeItem(k)); } catch { /* private window */ }
+    add('one'); if (two) other = add('two');
+  };
+}
+</script>
+</body>
+</html>

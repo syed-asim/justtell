@@ -1,0 +1,18 @@
+# The server with its own PostgreSQL: fill in server/.env, then `docker compose up -d --build`.
+# Put a web server with HTTPS in front of port 4000 (Caddy, nginx, or your host's own).
+services:
+  server:
+    build: { context: ., dockerfile: server/Dockerfile }
+    restart: unless-stopped
+    env_file: server/.env
+    environment:
+      DATABASE_URL: postgres://justtell:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/justtell
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: justtell, POSTGRES_DB: justtell, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}" }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U justtell"], interval: 5s, retries: 10 }
+volumes: { db: {} }

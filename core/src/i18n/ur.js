@@ -1,0 +1,54 @@
+export default {
+  units: { minute: ['{n} منٹ', '{n} منٹ'], hour: ['{n} گھنٹہ', '{n} گھنٹے'], day: ['{n} دن', '{n} دن'], week: ['{n} ہفتہ', '{n} ہفتے'], month: ['{n} مہینہ', '{n} مہینے'], year: ['{n} سال', '{n} سال'] },
+
+  'tab.assistant': 'معاون', 'tab.tasks': 'کام', 'tab.settings': 'سیٹنگز',
+  ok: 'ٹھیک ہے', cancel: 'منسوخ', delete: 'حذف کریں', save: 'محفوظ کریں', done: 'ہو گیا', back: 'واپس', close: 'بند کریں', edit: 'تبدیل کریں', add: 'شامل کریں', undo: 'واپس لائیں', retry: 'دوبارہ کوشش کریں',
+
+  'auth.tagline': 'بتائیں کیا کرنا ہے، وہ کام بن جائے گا۔',
+  'auth.google': 'Google کے ساتھ جاری رکھیں', 'auth.googleSoon': 'Google سے سائن اِن ابھی تیار نہیں ہے۔', 'auth.or': 'یا',
+  'auth.emailOrPhone': 'ای میل یا فون نمبر', 'auth.email': 'ای میل', 'auth.continue': 'جاری رکھیں', 'auth.hint': 'ہم آپ کو ایک کوڈ بھیجیں گے۔ پاس ورڈ کی ضرورت نہیں۔',
+  'auth.codeTitle': 'اپنا کوڈ لکھیں', 'auth.codeSent': 'ہم نے {to} پر 6 ہندسوں کا کوڈ بھیجا ہے۔', 'auth.code': '6 ہندسوں کا کوڈ', 'auth.resend': 'نیا کوڈ بھیجیں', 'auth.resendIn': 'نیا کوڈ {n} سیکنڈ میں', 'auth.change': 'دوسرا ای میل یا نمبر استعمال کریں', 'auth.newCodeSent': 'نیا کوڈ بھیج دیا گیا۔',
+  'auth.nameTitle': 'آپ کا نام کیا ہے؟', 'auth.name': 'آپ کا نام', 'auth.start': 'شروع کریں',
+  'auth.expired': 'آپ سائن آؤٹ ہو گئے ہیں۔ سنک کرنے کے لیے دوبارہ سائن اِن کریں۔ آپ کے کام اسی فون میں موجود ہیں۔', 'auth.again': 'سائن اِن',
+
+  'err.offline': 'کنکشن نہیں ہے۔ انٹرنیٹ دیکھ کر دوبارہ کوشش کریں۔', 'err.wrong_code': 'یہ کوڈ درست نہیں۔ دوبارہ کوشش کریں۔', 'err.code_expired': 'اس کوڈ کا وقت ختم ہو گیا ہے۔ نیا کوڈ منگوائیں۔', 'err.too_many': 'بہت زیادہ کوششیں ہو گئیں۔ چند منٹ بعد دوبارہ کوشش کریں۔',
+  'err.bad_destination': 'ای میل یا فون نمبر دوبارہ دیکھیں۔', 'err.phone_country': 'نمبر + اور اپنے ملک کے کوڈ سے شروع کریں۔', 'err.phone_off': 'فون سے سائن اِن ابھی دستیاب نہیں۔ ای میل استعمال کریں۔', 'err.email_off': 'ای میل سے سائن اِن ابھی دستیاب نہیں۔', 'err.send_failed': 'کوڈ نہیں بھیجا جا سکا۔ دوبارہ کوشش کریں۔',
+  'err.google_failed': 'Google سے سائن اِن نہیں ہو سکا۔ دوبارہ کوشش کریں۔', 'err.name': 'اپنا نام لکھیں۔', 'err.generic': 'کچھ غلط ہو گیا۔ دوبارہ کوشش کریں۔',
+
+  'chat.hello': 'السلام علیکم {name}', 'chat.intro': 'آپ کو کیا کام کرنا ہے؟', 'chat.placeholder': 'بتائیں کیا کرنا ہے…', 'chat.send': 'بھیجیں', 'chat.clear': 'چیٹ صاف کریں', 'chat.clearAsk': 'یہ چیٹ صاف کریں؟ آپ کے کام رہیں گے۔', 'chat.thinking': 'ایک لمحہ…', 'chat.showAll': 'سب دیکھیں: {n}',
+  'ex.1': 'کل شام 5 بجے امی کو فون کرنا یاد دلانا', 'ex.2': 'ہر پیر صبح 7 بجے جم', 'ex.3': 'آج کیا کام ہیں؟',
+
+  'sync.offline': 'آف لائن۔ تبدیلیاں اس فون میں محفوظ ہو رہی ہیں۔', 'sync.waiting': 'سنک ہونا باقی: {n}', 'sync.syncing': 'سنک ہو رہا ہے…', 'sync.done': 'سنک ہو گیا', 'sync.failed': 'سنک نہیں ہو سکا۔ ہم کوشش کرتے رہیں گے۔', 'sync.now': 'ابھی سنک کریں',
+
+  'tasks.list': 'فہرست', 'tasks.board': 'بورڈ', 'tasks.search': 'کام تلاش کریں', 'tasks.new': 'نیا کام', 'tasks.empty': 'ابھی یہاں کچھ نہیں', 'tasks.emptyBody': 'کوئی کام شامل کریں یا معاون کو بتائیں۔', 'tasks.noMatch': 'کوئی کام نہیں ملا', 'tasks.clearFilters': 'فلٹر ہٹائیں', 'tasks.allCategories': 'تمام زمرے', 'tasks.noCategory': 'بغیر زمرہ',
+  'tasks.clearDone': 'مکمل کام ہٹائیں', 'tasks.clearDoneAsk': 'تمام مکمل کام حذف کریں؟', 'tasks.showDone': 'مکمل کام دکھائیں', 'tasks.hideDone': 'مکمل کام چھپائیں', 'tasks.moveTo': 'یہاں منتقل کریں', 'tasks.markDone': 'مکمل نشان لگائیں', 'tasks.markOpen': 'نامکمل نشان لگائیں', 'tasks.deleted': 'کام حذف ہو گیا', 'tasks.completed': 'کام مکمل ہو گیا', 'tasks.saved': 'کام محفوظ ہو گیا', 'tasks.next': 'اگلی بار: {when}', 'tasks.stageEmpty': 'اس مرحلے میں کچھ نہیں', 'tasks.from': 'سے', 'tasks.to': 'تک',
+  'filter.any': 'کوئی بھی تاریخ', 'filter.overdue': 'تاخیر شدہ', 'filter.today': 'آج', 'filter.tomorrow': 'کل', 'filter.week': 'اس ہفتے', 'filter.month': 'اس مہینے', 'filter.nodate': 'بغیر تاریخ', 'filter.custom': 'تاریخیں چنیں', 'filter.completed': 'مکمل', 'filter.upcoming': 'آنے والے',
+
+  'form.new': 'نیا کام', 'form.edit': 'کام تبدیل کریں', 'form.title': 'عنوان', 'form.titleHint': 'کیا کرنا ہے؟', 'form.titleNeeded': 'کام کا عنوان لکھیں۔', 'form.notes': 'نوٹس', 'form.date': 'تاریخ', 'form.time': 'وقت', 'form.none': 'کوئی نہیں', 'form.priority': 'ترجیح', 'form.category': 'زمرہ', 'form.newCategory': 'نیا زمرہ', 'form.stage': 'مرحلہ', 'form.reminder': 'یاد دہانی', 'form.remindAt': 'یاد دلانے کا وقت', 'form.alarm': 'الارم کی آواز', 'form.alarmHint': 'عام اطلاع سے زیادہ دیر اور اونچی آواز میں بجتا ہے۔', 'form.again': 'یاد دلاتے رہیں', 'form.againNone': 'ایک بار', 'form.againEvery': 'ہر {span} بعد', 'form.more': 'مزید اختیارات', 'form.discardAsk': 'تبدیلیاں چھوڑ دیں؟', 'form.discard': 'چھوڑ دیں', 'form.keep': 'جاری رکھیں', 'form.deleteAsk': 'یہ کام حذف کریں؟', 'form.clearDate': 'تاریخ ہٹائیں', 'form.clearTime': 'وقت ہٹائیں', 'form.previousMonth': 'پچھلا مہینہ', 'form.nextMonth': 'اگلا مہینہ',
+  'priority.low': 'کم', 'priority.medium': 'درمیانی', 'priority.high': 'زیادہ',
+
+  'repeat.title': 'دہرائیں', 'repeat.none': 'نہیں دہرایا جاتا', 'repeat.custom': 'اپنی مرضی', 'repeat.day': 'ہر روز', 'repeat.week': 'ہر ہفتے', 'repeat.month': 'ہر مہینے', 'repeat.year': 'ہر سال', 'repeat.workdays': 'پیر سے جمعہ', 'repeat.weekends': 'ہر ویک اینڈ', 'repeat.n': 'ہر {span} بعد', 'repeat.every': 'ہر', 'repeat.days': 'دن', 'repeat.onDay': '{n} تاریخ', 'repeat.sameDate': 'وہی تاریخ', 'repeat.sameWeekday': 'ہفتے کا وہی دن', 'repeat.weekNumber': 'ہفتہ {n}', 'repeat.lastWeek': 'آخری ہفتہ', 'repeat.after': 'مکمل ہونے کے {span} بعد', 'repeat.fromDone': 'مکمل ہونے کے دن سے گنیں', 'repeat.ends': 'اختتام', 'repeat.never': 'کبھی نہیں', 'repeat.onDate': 'کسی تاریخ پر', 'repeat.afterTimes': 'کچھ بار کے بعد', 'repeat.until': '{date} تک',
+  'offset.none': 'مقررہ وقت پر', 'offset.before': '{span} پہلے', 'offset.custom': 'وقت چنیں',
+
+  'stage.todo': 'کرنا ہے', 'stage.in_progress': 'جاری ہے', 'stage.done': 'مکمل',
+  'stages.title': 'بورڈ کے مراحل', 'stages.hint': 'بورڈ کے کالموں کے نام بدلیں، نئے شامل کریں، چھپائیں یا ترتیب دیں۔', 'stages.add': 'مرحلہ شامل کریں', 'stages.name': 'مرحلے کا نام', 'stages.color': 'رنگ', 'stages.show': 'بورڈ پر دکھائیں', 'stages.up': 'اوپر کریں', 'stages.down': 'نیچے کریں', 'stages.deleteAsk': 'یہ مرحلہ حذف کریں؟ اس کے کام {name} میں چلے جائیں گے۔',
+  'error.stageName': 'مرحلے کا نام لکھیں۔', 'error.stageTaken': 'اس نام کا مرحلہ پہلے سے موجود ہے۔', 'error.stageLimit': 'مزید مراحل شامل نہیں ہو سکتے۔', 'error.reminderDate': 'یاد دہانی کی تاریخ اور وقت چنیں۔', 'error.invalid': 'محفوظ نہیں ہو سکا۔ تفصیلات دیکھیں۔', 'error.gone': 'یہ کام اب موجود نہیں۔',
+
+  'set.account': 'اکاؤنٹ', 'set.name': 'نام', 'set.language': 'زبان', 'set.appearance': 'ظاہری شکل', 'set.system': 'فون کے مطابق', 'set.light': 'روشن', 'set.dark': 'گہرا', 'set.reminders': 'یاد دہانیاں', 'set.reminderTime': 'یاد دہانی کا عام وقت', 'set.reminderTimeHint': 'ان کاموں کے لیے جن کی تاریخ ہے مگر وقت نہیں۔', 'set.snooze': 'مؤخر کرنے کا وقفہ', 'set.notifications': 'اطلاعات', 'set.notificationsOn': 'اجازت ہے', 'set.notificationsOff': 'بند ہیں۔ یاد دہانی کے لیے آن کریں۔', 'set.turnOn': 'آن کریں', 'set.notificationsWeb': 'یاد دہانیاں فون ایپ میں کام کرتی ہیں۔', 'set.data': 'آپ کا ڈیٹا', 'set.export': 'میرا ڈیٹا ایکسپورٹ کریں', 'set.signOut': 'سائن آؤٹ', 'set.signOutAsk': 'اس فون سے سائن آؤٹ کریں؟', 'set.signOutLost': 'کچھ تبدیلیاں سنک نہیں ہوئیں اور ضائع ہو جائیں گی: {n}', 'set.deleteAccount': 'اکاؤنٹ حذف کریں', 'set.deleteAccountAsk': 'اپنا اکاؤنٹ حذف کریں؟ آپ کے تمام کام اور پیغامات ہمیشہ کے لیے ختم ہو جائیں گے۔', 'set.deleteForGood': 'ہمیشہ کے لیے حذف کریں', 'set.restart': 'لکھائی کا رخ بدلنے کے لیے ایپ دوبارہ شروع ہوگی۔', 'set.version': 'ورژن {v}',
+
+  'notify.channel': 'یاد دہانیاں', 'notify.alarmChannel': 'الارم', 'notify.done': 'ہو گیا', 'notify.snooze': 'بعد میں', 'notify.due': 'وقت: {when}', 'notify.now': 'یاد دہانی',
+
+  'log.ADDED': 'شامل', 'log.UPDATED': 'تبدیل', 'log.COMPLETED': 'مکمل', 'log.REOPENED': 'دوبارہ کھلا', 'log.DELETED': 'حذف', 'log.RESTORED': 'واپس',
+  'sum.completed': 'آج مکمل', 'sum.today': 'آج کے کام', 'sum.overdue': 'تاخیر شدہ', 'sum.open': 'باقی', 'sum.next': 'اگلا: {title}',
+
+  'a.hello': 'السلام علیکم! بتائیں کیا کرنا ہے، اس کا خیال رکھا جائے گا۔',
+  'a.help': 'مجھے کام اور اس کا وقت بتائیں۔ آپ یہ بھی بتا سکتے ہیں کہ کام کہاں تک پہنچا، جیسے ”رپورٹ مکمل ہو گئی“، ”نلکے پر کام جاری ہے“ یا ”اسے جمعہ کو کر دو“، یا پوچھ سکتے ہیں کہ آج کیا کام ہیں۔ آخری تبدیلی واپس لینے کے لیے ”واپس کرو“ کہیں۔',
+  'a.anytime': 'کوئی بات نہیں!', 'a.okay': 'ٹھیک ہے۔', 'a.failed': 'یہ نہیں ہو سکا۔ کسی اور طرح کہہ کر دیکھیں۔', 'a.askWhat': 'کیا شامل کرنا ہے؟',
+  'a.notUnderstood': 'بات سمجھ نہیں آئی۔ یہاں کام شامل، تبدیل، تلاش اور مکمل ہو سکتے ہیں۔', 'a.notFound': '”{title}“ نام کا کوئی کام نہیں ملا۔', 'a.whichTask': 'آپ کون سا کام کہہ رہے ہیں؟', 'a.whichOne': 'ان میں سے کون سا؟',
+  'a.added': '”{title}“ شامل ہو گیا۔', 'a.addedWhen': '”{title}“ شامل ہو گیا: {when}۔', 'a.addedMany': 'شامل کیے گئے کام: {n}', 'a.repeats': 'دہرائی: {detail}۔', 'a.reminderSet': 'یاد دہانی: {when}۔',
+  'a.completed': 'زبردست! ”{title}“ مکمل ہو گیا۔', 'a.next': 'اگلی بار: {when}۔', 'a.alreadyDone': '”{title}“ پہلے ہی مکمل ہے۔', 'a.alreadyOpen': '”{title}“ پہلے سے آپ کی فہرست میں ہے۔', 'a.restored': '”{title}“ دوبارہ آپ کی فہرست میں ہے۔', 'a.deleted': '”{title}“ حذف ہو گیا۔ واپس لانے کے لیے ”واپس لاؤ“ کہیں۔',
+  'a.updated': '”{title}“ تبدیل ہو گیا: {detail}۔', 'a.moved': '”{title}“ کا نیا وقت: {when}۔', 'a.reminderOn': '”{title}“ کی یاد دہانی: {when}۔', 'a.reminderOff': '”{title}“ کی یاد دہانی بند ہو گئی۔', 'a.askWhen': '”{title}“ کب کے لیے ہے؟', 'a.timePassed': 'یہ وقت گزر چکا ہے۔',
+  'a.summary': 'یہ ہے آپ کا دن۔', 'a.found': 'یہ ملا ہے۔', 'a.noneOverdue': 'کسی کام میں تاخیر نہیں۔', 'a.noneCompleted': 'ابھی کچھ مکمل نہیں ہوا۔', 'a.listEmpty': 'آپ کی فہرست خالی ہے۔', 'a.nothingPlanned': 'کچھ طے نہیں ہے۔', 'a.startWith': '”{title}“ سے شروع کریں ({why})۔',
+  'a.list.today': 'آج: {n}', 'a.list.tomorrow': 'کل: {n}', 'a.list.overdue': 'تاخیر شدہ: {n}', 'a.list.upcoming': 'آنے والے: {n}', 'a.list.completed': 'مکمل: {n}', 'a.list.pending': 'باقی کام: {n}',
+  'a.statusIs': '”{title}“: {stage}۔', 'a.confirmDone': 'کیا ”{title}“ مکمل ہو گیا؟', 'a.confirm': 'کیا آپ کا مطلب ”{title}“ ہے؟', 'a.confirmMany': 'اس سے کئی کام بدلیں گے: {n}۔ کر دوں؟', 'a.deleteMany': 'اس سے کئی کام حذف ہوں گے: {n}۔ کر دوں؟', 'a.addIt': '”{title}“ نام کا کوئی کام نہیں ملا۔ شامل کر دوں؟', 'a.noStage': '”{name}“ نام کا کوئی مرحلہ نہیں ہے۔ شامل کر دوں؟', 'a.stageAdded': 'مرحلہ شامل ہو گیا: {name}۔', 'a.changedMany': 'ہو گیا۔ تبدیلیاں: {n}', 'a.skipped': 'سمجھ نہیں آیا کہ ”{text}“ کا کیا کرنا ہے۔', 'a.nothingToChange': 'بدلنے کو کچھ نہیں ہے۔', 'a.undone': 'واپس کر دیا: ”{title}“۔', 'a.undoneMany': 'واپس کر دیا۔ تبدیلیاں: {n}', 'a.nothingToUndo': 'واپس کرنے کو کچھ نہیں ہے۔', 'ex.done': '”{title}“ مکمل ہو گیا', 'ex.doing': '”{title}“ پر کام شروع کر دیا',
+};

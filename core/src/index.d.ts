@@ -1,0 +1,117 @@
+export type Priority = 'low' | 'medium' | 'high';
+export type Language = 'en' | 'zh' | 'hi' | 'es' | 'ar' | 'fr' | 'bn' | 'pt' | 'ru' | 'ur' | 'id' | 'de';
+export interface Repeat { freq: 'day' | 'week' | 'month' | 'year'; every: number; from: 'schedule' | 'completion'; days?: number[]; monthBy?: 'date' | 'weekday' | 'lastWeekday'; start: string | null; until: string | null; limit: number | null; count: number }
+export interface Task {
+  id: string; title: string; description: string; dueDate: string | null; dueTime: string | null; priority: Priority; status: 'pending' | 'completed'; stage: string;
+  createdAt: string; updatedAt: string; completedAt: string | null; reminderEnabled: boolean; reminderOffset: number | 'custom' | null; reminderAt: string | null;
+  category: string | null; tags: string[]; source: string; repeat: Repeat | null; alarmSound: boolean; alertRepeat: number;
+}
+export type TaskInput = Partial<Omit<Task, 'id' | 'repeat' | 'createdAt' | 'updatedAt'>> & { repeat?: Partial<Repeat> | null };
+export interface CompletedTask extends Task { repeated?: boolean; seriesId?: string; nextDueDate?: string; seriesEnded?: boolean }
+export interface Stage { id: string; name: string; color: string; hidden: boolean }
+export interface DateFilter { type: 'any' | 'overdue' | 'today' | 'tomorrow' | 'week' | 'month' | 'nodate' | 'custom'; from?: string; to?: string }
+export interface FilterOptions { category?: string; search?: string }
+export interface Section { key: string; label: string; tasks: Task[] }
+export interface Summary { completedToday: number; dueToday: number; overdue: number; pending: number; next: Task | null }
+
+export interface TaskEngine {
+  NO_CATEGORY: string;
+  getTasks(): Task[]; getTask(id: string): Task | null;
+  createTask(input: TaskInput, source?: 'chat' | 'manual' | 'import'): Task;
+  updateTask(id: string, changes: TaskInput): { before: Task; after: Task };
+  deleteTask(id: string): Task; deleteTasks(ids: string[]): unknown; canRestore(id: string): boolean; restoreTasks(ids: string[]): unknown;
+  completeTask(id: string): CompletedTask; undoRepeatCompletion(copyId: string): boolean; reopenTask(id: string): Task; stopRepeating(id: string): Task;
+  getStages(): Stage[]; getStage(id: string): Stage | null; addStage(name: string, color?: string): Stage; updateStage(id: string, changes: Partial<Stage>): Stage; moveStage(id: string, delta: number): unknown; deleteStage(id: string): unknown; stageTaskCount(id: string): number;
+  setTaskStage(id: string, stageId: string): { before: Task; after: CompletedTask };
+  getCategories(): { name: string; count: number }[]; cleanCategory(name: string): string;
+  getDateFilterCounts(options?: { category?: string }, now?: Date): Record<string, number>; refreshReminderTimes(): void;
+  getListSections(filter: DateFilter, status?: 'open' | 'completed' | 'all', options?: FilterOptions, now?: Date): Section[];
+  getBoard(filter: DateFilter, options?: FilterOptions, now?: Date): { stage: Stage; tasks: Task[] }[];
+  getDailySummary(now?: Date): Summary; reminderLabel(task: Task, now?: Date): string;
+}
+
+export type RecordKind = 'task' | 'stage' | 'settings' | 'message';
+export interface DataRecord { kind: RecordKind; id: string; data: { [group: string]: any }; times: { [group: string]: number } }
+export interface Op { id: string; kind: RecordKind; rid: string; at: number; set: { [group: string]: any } }
+export interface ActionLog { type: 'ADDED' | 'UPDATED' | 'COMPLETED' | 'REOPENED' | 'DELETED' | 'RESTORED'; taskId: string; title: string; detail: string }
+export interface QueryResult { filter: string; label: string; total: number; ids: string[] }
+export interface Message { id: string; role: 'user' | 'assistant'; text: string; lang: Language; createdAt: string; replyTo: string | null; log: ActionLog[]; queries: QueryResult[] }
+export interface Settings { language: Language | null; defaultReminderTime: string; snoozeMinutes: number; stageOrder: string[] | null; chatClearedAt: string | null }
+export type Context = unknown;
+
+export interface SyncAnswer { rev: number; records: DataRecord[]; serverTime: number; rejected: string[]; more: boolean }
+export interface MessageAnswer extends SyncAnswer { reply: Message; context: Context }
+export interface User { id: string; name: string | null; email: string | null; phone: string | null; google: boolean }
+export interface SignIn { token: string; user: User; isNew: boolean }
+export interface ServerConfig { google: boolean; email: boolean; phone: boolean; dev?: boolean }
+
+export class ApiError extends Error { constructor(code: string, status?: number, details?: object); code: string; status: number; details: any; readonly offline: boolean }
+export interface Api {
+  config(): Promise<ServerConfig>; startCode(to: string, language: string): Promise<{ challengeId: string; to: string; resendIn: number; devCode?: string }>; verifyCode(challengeId: string, code: string, device?: string): Promise<SignIn>;
+  google(idToken: string, device?: string): Promise<SignIn>; me(): Promise<{ user: User }>; updateMe(changes: { name?: string }): Promise<{ user: User }>; signOut(): Promise<unknown>; deleteAccount(): Promise<unknown>; exportData(): Promise<any>;
+  sync(body: { since: number; ops: Op[] }): Promise<SyncAnswer>; message(body: object): Promise<MessageAnswer>;
+}
+export function createApi(options: { baseUrl: string; getToken?: () => string | null; fetch?: typeof fetch; timeout?: number }): Api;
+
+export interface Meta { userId: string | null; since: number; context: Context }
+export interface StorageChange { records?: DataRecord[]; addOps?: Op[]; removeOps?: string[]; forget?: [RecordKind, string][]; meta?: Partial<Meta> }
+export interface Storage { load(): Promise<{ records: DataRecord[]; ops: Op[]; meta: Partial<Meta> }>; save(change: StorageChange): Promise<void>; wipe(): Promise<void> }
+export interface SyncStatus { online: boolean | null; syncing: boolean; waiting: number; lastSync: number | null; signedOut: boolean }
+export interface Client {
+  init(userId: string): Promise<void>; sync(): Promise<boolean>; sendMessage(text: string): Promise<Message | null>; tasks: TaskEngine;
+  settings(): Settings; setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void; messages(): Message[]; clearChat(): void;
+  /** The id of the reply whose changes the message "undo" would take back, or null. */
+  undoable(): string | null;
+  status(): SyncStatus; version(): number; onChange(fn: () => void): () => void; setOnline(online: boolean): void; signedIn(): Promise<boolean>; flush(): Promise<void>; stop(): Promise<void>; wipe(): Promise<void>;
+}
+export function createClient(options: { storage: Storage; api: Pick<Api, 'sync' | 'message'>; language?: string; now?: () => number; timeZone?: () => string; locale?: () => string | null; autoSync?: boolean }): Client;
+
+export interface Replica {
+  engine: TaskEngine; settings(): Settings; messages(): Message[]; stampTime(): number; capture(): Op[]; put(kind: RecordKind, id: string, set: object): Op; load(records: DataRecord[]): void; receive(records: DataRecord[], waiting?: Op[]): void;
+  forget(kind: RecordKind, id: string): void; rebuild(): void; currentLanguage(): Language; record(kind: RecordKind, id: string): DataRecord | null; records(): DataRecord[];
+}
+export function createReplica(options?: { now?: () => number; language?: string }): Replica;
+export const DEFAULT_SETTINGS: Settings;
+export function runMessage(options: { replica: Replica; id: string; text: string; context?: Context; locale?: string | null }): { ops: Op[]; reply: Message; context: Context };
+export function replyId(messageId: string): string;
+export function userMessage(text: string, lang: string, createdAt: string): Omit<Message, 'id'>;
+export const MAX_MESSAGE: number;
+/** Characters of JSON in a context. */
+export const MAX_CONTEXT: number;
+export function undoableReply(context: Context): string | null;
+
+export function checkOp(op: unknown): Op;
+export function mergeOp(record: DataRecord | null | undefined, op: Op): DataRecord;
+export function keyOf(kind: string, id: string): string;
+export function canonical(value: unknown): string;
+export function isDeleted(record: DataRecord | null): boolean;
+export function lastChange(record: DataRecord | null): number;
+export const LANGUAGES: Language[];
+export function generateId(): string;
+export function deriveId(text: string): string;
+
+export class TaskError extends Error { code: string }
+export const PRIORITIES: Priority[]; export const ALERT_REPEATS: number[]; export const STAGE_COLORS: string[]; export const LOCKED_STAGES: string[]; export const TODO_STAGE: string; export const DONE_STAGE: string; export const MAX_STAGES: number;
+
+export function setLocale(locale: string | null | undefined): void; export function getLocale(): string | undefined;
+export const WEEKDAYS: string[];
+export function pad2(n: number): string; export function toDateKey(d?: Date): string; export function toTimeKey(d?: Date): string; export function todayKey(now?: Date): string;
+export function isValidDateKey(v: unknown): boolean; export function isValidTimeKey(v: unknown): boolean; export function normalizeTime(v: string): string | null; export function parseDateKey(key: string): Date | null; export function combineDateTime(date: string, time: string | null): Date | null;
+export function addDays(d: Date, n: number): Date; export function startOfDay(d: Date): Date; export function dayDiff(key: string, now?: Date): number; export function dueDateTime(t: Pick<Task, 'dueDate' | 'dueTime'>): Date | null; export function isOverdue(t: Task, now?: Date): boolean;
+export function dayWord(diff: number): string; export function formatTime(time: string): string; export function relativeDayLabel(key: string, now?: Date): string; export function formatDueLabel(t: Pick<Task, 'dueDate' | 'dueTime'>, now?: Date): string; export function formatLongDate(d?: Date): string; export function formatChatTime(iso: string, now?: Date): string; export function getTimeZone(): string;
+export function nthOfMonth(d: Date): number; export function isLastOfMonth(d: Date): boolean; export function nextOccurrence(rule: Repeat, after: string): string | null; export function normalizeRepeat(raw: unknown, anchor?: string | null): { ok: boolean; value: Repeat | null; error?: string };
+export const MAX_EVERY: number; export const MAX_LIMIT: number;
+
+export function translate(lang: string, key: string, params?: Record<string, string | number | null | undefined>): string;
+export function formatNumber(n: number, lang: string): string;
+export function offsetLabel(minutes: number | null, lang: string): string;
+export function repeatLabel(rule: Partial<Repeat> | null, lang: string, options?: { short?: boolean }): string;
+export function weekdayName(day: number, lang: string, style?: 'long' | 'short' | 'narrow'): string;
+export function unitName(unit: 'day' | 'week' | 'month' | 'year', lang: string): string;
+export function capital(text: string, lang: string): string;
+export function span(n: number, unit: 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year', lang: string): string;
+export function stageNames(lang: string): Record<string, string>;
+export function isRTL(lang: string): boolean;
+export function pickLanguage(preferred?: (string | null | undefined)[]): Language;
+export const LANGUAGE_LIST: { code: Language; name: string }[];
+export function detectLanguage(text: string, appLanguage?: string): { lang: string; replyLang: Language };

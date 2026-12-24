@@ -1,0 +1,173 @@
+/**
+ * The phone's side of sync. Every change is applied and saved on the device first, then
+ * queued for the server, so the app works the same with or without a connection.
+ *
+ * `storage` (all async): load() → { records, ops, meta }; save({ records, addOps, removeOps,
+ * forget, meta }); wipe().
+ */
+import { createReplica } from './replica.js';
+import { generateId } from './ids.js';
+import { keyOf } from './records.js';
+import { MAX_MESSAGE, runMessage, undoableReply, userMessage } from './message.js';
+
+const BATCH = 200;
+const RETRY = [5_000, 15_000, 60_000, 300_000];
+
+export function createClient({
+  storage, api, language = 'en', now = Date.now,
+  timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone, locale = () => null, autoSync = true,
+}) {
+  let offset = 0; // the server's clock minus this phone's
+  const clock = () => now() + offset;
+  const replica = createReplica({ now: clock, language });
+  const { engine } = replica;
+  let outbox = [];
+  let meta = { userId: null, since: 0, context: null };
+  let status = { online: null, syncing: false, waiting: 0, lastSync: null, signedOut: false };
+  let queue = Promise.resolve(); // one request at a time
+  let writes = Promise.resolve(); // saves happen in order
+  let timer = null; let retries = 0; let stopped = false; let quiet = false; let version = 0;
+  const listeners = new Set();
+
+  const changed = () => { version++; listeners.forEach((fn) => fn()); };
+  const setStatus = (next) => { status = { ...status, ...next, waiting: outbox.length }; changed(); };
+
+  function save(change) {
+    writes = writes.then(() => storage.save(change)).catch((e) => console.error('Saving on this device failed', e));
+    return writes;
+  }
+
+  /** Saves changes on the device and queues them for the server. */
+  function commit(ops, extraMeta = {}) {
+    if (!ops.length && !Object.keys(extraMeta).length) return;
+    outbox.push(...ops);
+    meta = { ...meta, ...extraMeta };
+    const keys = new Set(ops.map((op) => keyOf(op.kind, op.rid)));
+    save({ records: replica.records().filter((r) => keys.has(keyOf(r.kind, r.id))), addOps: ops, meta: extraMeta });
+    setStatus({});
+    schedule(400);
+  }
+
+  engine.onTasksChange(() => { if (!quiet) commit(replica.capture()); });
+
+  /** Runs something that must not queue changes by itself. */
+  function silently(fn) { quiet = true; try { return fn(); } finally { quiet = false; } }
+
+  function schedule(ms) {
+    if (!autoSync || stopped || status.signedOut) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { sync(); }, ms);
+  }
+
+  const inQueue = (fn) => { const run = queue.then(fn, fn); queue = run.catch(() => {}); return run; };
+
+  /** Takes a server answer: new records, and the changes it has now stored. */
+  function accept(answer, sent, extraMeta = {}) {
+    const measured = Number.isFinite(answer.serverTime) ? answer.serverTime - now() : 0;
+    offset = Math.abs(measured) > 2_000 ? measured : 0;
+    const done = new Set(sent.map((op) => op.id));
+    outbox = outbox.filter((op) => !done.has(op.id));
+    const known = new Set(answer.records.map((r) => keyOf(r.kind, r.id)));
+    // Something the server refused and has never stored: drop it here as well.
+    const refused = new Set(answer.rejected || []);
+    const lost = sent.filter((op) => refused.has(op.id) && !known.has(keyOf(op.kind, op.rid)) && !outbox.some((o) => o.rid === op.rid));
+    lost.forEach((op) => replica.forget(op.kind, op.rid));
+    silently(() => { replica.receive(answer.records, outbox); if (lost.length) replica.rebuild(); });
+    meta = { ...meta, since: answer.rev, ...extraMeta };
+    const lists = answer.records.map((r) => replica.record(r.kind, r.id)).filter(Boolean);
+    save({ records: lists, forget: lost.map((op) => [op.kind, op.rid]), removeOps: [...done], meta: { since: answer.rev, ...extraMeta } });
+  }
+
+  function failed(e) {
+    if (e.status === 401) { setStatus({ syncing: false, signedOut: true }); return; }
+    setStatus({ syncing: false, online: e.offline ? false : status.online });
+    schedule(RETRY[Math.min(retries++, RETRY.length - 1)]);
+  }
+
+  async function syncNow() {
+    if (stopped || status.signedOut) return false;
+    clearTimeout(timer);
+    setStatus({ syncing: true });
+    try {
+      let more = true;
+      while (more && !stopped) {
+        const sent = outbox.slice(0, BATCH);
+        const answer = await api.sync({ since: meta.since, ops: sent });
+        if (stopped) return false;
+        accept(answer, sent);
+        more = answer.more || outbox.length > 0;
+      }
+      retries = 0;
+      setStatus({ syncing: false, online: true, lastSync: clock() });
+      return true;
+    } catch (e) {
+      failed(e);
+      return false;
+    }
+  }
+  const sync = () => inQueue(syncNow);
+
+  /** Sends a message: answered by the server, or on this phone when it can't be reached. */
+  async function sendMessage(raw) {
+    const text = String(raw).trim().slice(0, MAX_MESSAGE);
+    if (!text) return null;
+    const id = generateId();
+    commit([replica.put('message', id, { body: userMessage(text, replica.currentLanguage(), new Date(replica.stampTime()).toISOString()) })]);
+    clearTimeout(timer);
+    return inQueue(async () => {
+      const deviceLocale = locale();
+      if (status.online !== false && !status.signedOut) {
+        try {
+          while (outbox.length > BATCH) { const first = outbox.slice(0, BATCH); accept(await api.sync({ since: meta.since, ops: first }), first); }
+          const sent = [...outbox];
+          const answer = await api.message({ id, text, timeZone: timeZone(), locale: deviceLocale, language: replica.currentLanguage(), context: meta.context, since: meta.since, ops: sent });
+          accept(answer, sent, { context: answer.context });
+          retries = 0;
+          setStatus({ online: true, lastSync: clock() });
+          if (answer.more) schedule(0);
+          return answer.reply;
+        } catch (e) {
+          failed(e);
+          if (!e.offline && e.status !== 401 && e.status !== 429) throw e;
+        }
+      }
+      // The server may have handled it before the connection dropped. The ids match, so nothing doubles up.
+      const result = silently(() => runMessage({ replica, id, text, context: meta.context, locale: deviceLocale }));
+      commit(result.ops, { context: result.context });
+      return result.reply;
+    });
+  }
+
+  async function init(userId) {
+    const saved = await storage.load();
+    if (saved.meta.userId && saved.meta.userId !== userId) { await storage.wipe(); saved.records = []; saved.ops = []; saved.meta = {}; }
+    meta = { userId, since: saved.meta.since || 0, context: saved.meta.context || null };
+    outbox = saved.ops;
+    silently(() => replica.load(saved.records));
+    await save({ meta });
+    setStatus({});
+  }
+
+  return {
+    init, sync, sendMessage, tasks: engine,
+    settings: () => replica.settings(),
+    setSetting: (key, value) => { silently(() => commit([replica.put('settings', 'main', { [key]: value })])); },
+    messages: () => replica.messages(),
+    undoable: () => undoableReply(meta.context),
+    clearChat: () => {
+      const last = replica.messages().at(-1)?.createdAt || '';
+      const time = new Date(replica.stampTime()).toISOString();
+      commit([replica.put('settings', 'main', { chatClearedAt: last > time ? last : time })], { context: null });
+    },
+    status: () => status,
+    version: () => version,
+    onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    /** Call when the phone says a connection is back (or gone). */
+    setOnline: (online) => { if (online) { retries = 0; sync(); } else setStatus({ online: false }); },
+    /** After signing in again on the same account. */
+    signedIn: () => { setStatus({ signedOut: false }); return sync(); },
+    flush: () => writes,
+    stop: async () => { stopped = true; clearTimeout(timer); await writes; },
+    wipe: async () => { stopped = true; clearTimeout(timer); await writes; await storage.wipe(); },
+  };
+}

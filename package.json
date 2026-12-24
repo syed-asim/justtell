@@ -1,0 +1,19 @@
+{
+  "name": "justtell",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "core",
+    "server",
+    "app"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "server": "npm run dev -w @justtell/server",
+    "app": "npm run start -w @justtell/app",
+    "test": "npm test -w @justtell/core && npm test -w @justtell/server && npm test -w @justtell/app",
+    "check": "npm run check -w @justtell/server && npm run check -w @justtell/app"
+  }
+}
