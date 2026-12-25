@@ -128,6 +128,8 @@ const CHECKS = {
     declined: (v) => { if (!Array.isArray(v) || v.length > 200) throw new Error('list'); return v.map((k) => text(k, 120)); },
     // The morning plan: the day it was last asked for, and how often in a row it was answered "Not now".
     plan: (v) => ({ day: orNull((d) => { if (!isValidDateKey(d)) throw new Error('date'); return d; })(v?.day), no: whole(v?.no ?? 0, 0, 99) }),
+    // The morning message on a full day (a notification): on unless the person turned it off.
+    morning: bool,
   },
   message: {
     body: (v) => ({

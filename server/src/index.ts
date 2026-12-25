@@ -15,6 +15,7 @@ try {
   console.log(`JustTell server on port ${config.port}${config.databaseUrl ? '' : ', with its own database in server/data'}`);
   if (config.devCodes) console.log('Sign-in codes are printed here instead of being sent.');
   console.log(config.ai ? `Messages the rules don't understand go to ${config.ai.provider} (${config.ai.model}).` : 'No AI model is set up: messages are read by the built-in rules only.');
+  console.log(config.speech ? `Recordings are turned into text by ${config.speech.provider} (${config.speech.model}).` : 'No speech service is set up: the app shows no microphone.');
 
   const tidy = () => cleanUp(db).catch((e) => console.error('Clean-up failed:', e.message));
   const timer = setInterval(tidy, 6 * 3_600_000);

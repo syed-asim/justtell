@@ -4,6 +4,8 @@
  * list; the task engine does the work, checks every value, and everything can be undone.
  *
  *   { do: 'add', title, date?, time?, repeat? }     { do: 'done', id }      { do: 'reopen', id }
+ *       an 'add' found in a text or a photo also has: said (the words it came from), guessed (['date', 'time']: the
+ *       parts the text did not say), unsure (the words could not be read for certain: asked before it is added)
  *   { do: 'move', id, date?, time? }                 { do: 'rename', id, title }
  *   { do: 'repeat', id, repeat, date? }              { do: 'delete', id }
  *   { do: 'draft', id, text }                        a message for the person to send, kept with a task ('add' takes one as `draft`)
@@ -13,13 +15,15 @@
  */
 import { addDays, formatDueLabel, isValidDateKey, isValidTimeKey, normalizeTime, toDateKey, toTimeKey, todayKey } from './dates.js';
 import { normalizeRepeat } from './recurrence.js';
-import { repeatLabel, translate } from './i18n/index.js';
+import { plural, repeatLabel, translate } from './i18n/index.js';
 import { twinOf } from './sense.js';
-import { TaskError, cleanDraft } from './tasks.js';
+import { MAX_SAID, TaskError, cleanDraft } from './tasks.js';
 
 export const MAX_ACTIONS = 10;
 /** A proposal may hold more: clearing a full day touches every task in it. */
 export const MAX_OFFER = 20;
+/** How many tasks are offered from one text or photo. More than this is a list to read, not to tick. */
+export const MAX_FOUND = 12;
 const KINDS = ['add', 'done', 'reopen', 'move', 'rename', 'repeat', 'delete', 'draft', 'none'];
 
 const bad = (why) => { throw new Error(`action: ${why}`); };
@@ -36,6 +40,8 @@ const repeatOf = (v) => {
 };
 
 const draftOf = (v) => { const text = cleanDraft(v); if (!text) bad('draft'); return text; };
+/** The words a task came from: one line of plain text, or nothing. Never a reason to refuse the action. */
+const saidOf = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_SAID).trim() : '');
 
 /** A clean copy of a list of actions, or an error. `ids`: the tasks that may be changed. */
 export function checkActions(raw, ids, max = MAX_ACTIONS) {
@@ -45,7 +51,12 @@ export function checkActions(raw, ids, max = MAX_ACTIONS) {
   return raw.map((a) => {
     if (!a || typeof a !== 'object' || !KINDS.includes(a.do)) bad('kind');
     switch (a.do) {
-      case 'add': return { do: 'add', title: titleOf(a.title), date: dateOf(a.date), time: timeOf(a.time), repeat: repeatOf(a.repeat), ...(a.draft === undefined || a.draft === null ? {} : { draft: draftOf(a.draft) }) };
+      case 'add': {
+        const x = { do: 'add', title: titleOf(a.title), date: dateOf(a.date), time: timeOf(a.time), repeat: repeatOf(a.repeat), ...(a.draft === undefined || a.draft === null ? {} : { draft: draftOf(a.draft) }) };
+        const said = saidOf(a.said);
+        const guessed = Array.isArray(a.guessed) ? ['date', 'time'].filter((g) => a.guessed.includes(g) && x[g]) : [];
+        return { ...x, ...(said ? { said } : {}), ...(guessed.length ? { guessed } : {}), ...(a.unsure === true ? { unsure: true } : {}) };
+      }
       case 'move': { const x = { do: 'move', id: idOf(a.id), date: dateOf(a.date), time: timeOf(a.time), ...(a.guess === true ? { guess: true } : {}) }; if (!x.date && !x.time) bad('when'); return x; }
       case 'draft': return { do: 'draft', id: idOf(a.id), text: draftOf(a.text) };
       case 'rename': return { do: 'rename', id: idOf(a.id), title: titleOf(a.title) };
@@ -65,6 +76,7 @@ export const hasFixedTime = (task) => Boolean(task.dueTime) && !(task.guessed ||
  *   plan     a time today for open tasks that are due and have no fixed one; nothing is moved to another day
  *   sick     today's open tasks put off to a later day, or a message written for one of them
  *   changes  anything on the list, shown first because it is a lot at once
+ *   found    new tasks read out of a text or a photo; nothing that exists is touched
  * Tasks that repeat are left alone: moving one would move the whole series.
  */
 export function offerActions(kind, raw, tasks, now = new Date()) {
@@ -83,7 +95,25 @@ export function offerActions(kind, raw, tasks, now = new Date()) {
     return list.filter((a) => { const t = open(a); return t && t.dueDate === today && ((a.do === 'move' && !t.repeat && a.date && a.date > today) || a.do === 'draft') && once(a); })
       .map((a) => (a.do === 'move' ? { do: 'move', id: a.id, date: a.date, time: null, guess: true } : a));
   }
+  if (kind === 'found') {
+    const titles = new Set();
+    return list.filter((a) => { const k = a.title?.toLocaleLowerCase(); if (a.do !== 'add' || titles.has(k)) return false; titles.add(k); return true; }).slice(0, MAX_FOUND)
+      // A day that has passed is no day to put a new task on: it is offered without one.
+      .map(({ repeat: _r, draft: _d, ...a }) => (a.date && a.date < today ? { ...a, date: null, time: null, ...(a.guessed ? { guessed: undefined } : {}) } : a))
+      .map((a) => JSON.parse(JSON.stringify(a)));
+  }
   return list.filter((a) => a.do !== 'none');
+}
+
+/**
+ * Without a model: a text somebody shared becomes one task to offer, named after its first
+ * line. Null when there is nothing in it to name a task after.
+ */
+export function foundByRules(text) {
+  const line = String(text ?? '').split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).find((l) => /[\p{L}\p{N}]/u.test(l));
+  if (!line) return null;
+  const title = line.length > 90 ? `${line.slice(0, 90).replace(/\s+\S*$/, '').replace(/[\s,;:.\-–—]+$/, '')}…` : line.replace(/[\s,;:\-–—]+$/, '');
+  return [{ do: 'add', title, date: null, time: null, repeat: null }];
 }
 
 /** Without a model: what is due today, has no fixed time and doesn't repeat can wait until tomorrow. */
@@ -101,7 +131,7 @@ export function planScope(tasks, now = new Date()) {
 
 /**
  * Carries out checked actions. Returns a reply in the engines' own shape.
- * `summary`: 'planned' or 'cleared', when the actions are a proposal the person said yes to.
+ * `summary`: 'planned', 'cleared' or 'found', when the actions are a proposal the person said yes to.
  */
 export function runActions({ engine, assistant, actions, replyLang, summary = null }) {
   const t = (key, params) => translate(replyLang, `a.${key}`, params);
@@ -121,7 +151,7 @@ export function runActions({ engine, assistant, actions, replyLang, summary = nu
   function one(a, task) {
     switch (a.do) {
       case 'add': {
-        const input = { title: a.title, dueDate: a.date || (a.repeat || a.time ? todayKey() : null), dueTime: a.time, ...(a.repeat ? { repeat: a.repeat } : {}), ...(a.draft ? { draft: a.draft } : {}) };
+        const input = { title: a.title, dueDate: a.date || (a.repeat || a.time ? todayKey() : null), dueTime: a.time, ...(a.repeat ? { repeat: a.repeat } : {}), ...(a.draft ? { draft: a.draft } : {}), ...(a.said ? { said: a.said } : {}), ...(a.guessed ? { guessed: a.guessed } : {}) };
         const twin = twinOf(engine.getTasks(), assistant.wordsOf, input);
         if (twin?.fill) { const { after } = engine.updateTask(twin.task.id, { ...twin.fill, reminderEnabled: true }); say(t('alreadyNow', { title: after.title, when: when(after) }), [entry('UPDATED', after, formatDueLabel(after))]); break; }
         if (twin) { say(twin.task.dueDate ? t('alreadyWhen', { title: twin.task.title, when: when(twin.task) }) : t('already', { title: twin.task.title })); break; }
@@ -167,7 +197,8 @@ export function runActions({ engine, assistant, actions, replyLang, summary = nu
   const lines = results.filter((r) => r.log.length || results.length === 1 || !results.some((x) => x.log.length)).map((r) => r.message);
   // "Today is clear" only when it is: what has a time stays where it was, also when a message about it is ready to send.
   const head = summary === 'cleared' && engine.getTasks().some((x) => x.status === 'pending' && x.dueDate === todayKey()) ? 'clearedSome' : summary;
-  const message = summary && changed ? [t(head), drafts === 1 ? t('draftReady') : drafts ? t('draftsReady') : ''].filter(Boolean).join(' ')
+  const message = summary === 'found' && changed ? [plural(replyLang, 'a.foundAdded', changed), ...new Set(results.filter((r) => !r.log.length).map((r) => r.message))].join('\n')
+    : summary && changed ? [t(head), drafts === 1 ? t('draftReady') : drafts ? t('draftsReady') : ''].filter(Boolean).join(' ')
     : changed > 3 ? t('changedMany', { n: changed }) : [...new Set(lines)].join('\n');
   return { message: message || t('okay'), actionLog: log, queries: [], note: '', unclear: unclear && !log.length, lastTaskId: log.findLast?.((e) => e.type !== 'DELETED')?.taskId || null };
 }

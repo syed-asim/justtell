@@ -113,12 +113,13 @@ export function Results({ ids, total, filter, now, tasks }: { ids: string[]; tot
   );
 }
 
-export function Thinking() {
+export function Thinking({ text }: { text?: string }) {
   const { t } = useApp();
-  return <View style={{ paddingHorizontal: 4, paddingTop: 14 }}><T color="muted" accessibilityLiveRegion="polite">{t('chat.thinking')}</T></View>;
+  return <View style={{ paddingHorizontal: 4, paddingTop: 14 }}><T color="muted" accessibilityLiveRegion="polite">{text || t('chat.thinking')}</T></View>;
 }
 
-export function Composer({ value, onChange, onSend, busy }: { value: string; onChange: (v: string) => void; onSend: () => void; busy: boolean }) {
+/** The message box. `onTalk`: a microphone takes the place of Send while nothing is typed. `onMore`: a “+” for a photo or a pasted text. */
+export function Composer({ value, onChange, onSend, busy, onTalk, onMore }: { value: string; onChange: (v: string) => void; onSend: () => void; busy: boolean; onTalk?: () => void; onMore?: () => void }) {
   const { t } = useApp();
   const { c, font, align, rtl } = useTheme();
   const [focus, setFocus] = useState(false);
@@ -130,15 +131,27 @@ export function Composer({ value, onChange, onSend, busy }: { value: string; onC
     if (Platform.OS === 'web' && native.key === 'Enter' && !native.shiftKey && !native.isComposing) { e.preventDefault(); onSend(); }
   };
   const ready = Boolean(value.trim()) && !busy;
+  const talk = onTalk && !value.trim() ? onTalk : null;
   return (
     <Center style={{ paddingHorizontal: 14, paddingTop: 6, paddingBottom: 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, borderRadius: 26, borderWidth: 1.5, borderColor: focus ? c.accent : c.borderStrong, backgroundColor: c.surface, paddingStart: 18, paddingEnd: 5, paddingVertical: 5 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, borderRadius: 26, borderWidth: 1.5, borderColor: focus ? c.accent : c.borderStrong, backgroundColor: c.surface, paddingStart: onMore ? 5 : 18, paddingEnd: 5, paddingVertical: 5 }}>
+        {onMore ? (
+          <Tap testID="more" onPress={onMore} disabled={busy} accessibilityLabel={t('read.more')} style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="plus" size={22} color={busy ? c.faint : c.text2} stroke={2.1} />
+          </Tap>
+        ) : null}
         <TextInput testID="message" {...hintDirection(rtl, value)} value={value} onChangeText={onChange} onKeyPress={key} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} onContentSizeChange={(e) => setHeight(Math.min(120, Math.max(24, e.nativeEvent.contentSize.height)))}
           placeholder={t('chat.placeholder')} accessibilityLabel={t('chat.placeholder')} placeholderTextColor={c.faint} selectionColor={c.accent} multiline maxLength={MAX_MESSAGE} maxFontSizeMultiplier={1.5} submitBehavior={Platform.OS === 'web' ? undefined : 'submit'} returnKeyType="send" onSubmitEditing={Platform.OS === 'web' ? undefined : onSend}
           style={[{ flex: 1, fontSize: 16, lineHeight: 22, color: c.text, textAlign: align, paddingTop: 9, paddingBottom: 9, maxHeight: 130 }, Platform.OS === 'web' ? ({ height: value ? height : 40, outlineStyle: 'none', resize: 'none' } as object) : { minHeight: 40 }, font(400)]} />
-        <Tap testID="send" onPress={onSend} disabled={!ready} accessibilityLabel={t('chat.send')} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: ready ? c.accent : c.surface3, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="up" size={20} color={ready ? c.onAccent : c.muted} stroke={2.4} />
-        </Tap>
+        {talk ? (
+          <Tap testID="talk" onPress={talk} disabled={busy} accessibilityLabel={t('voice.talk')} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: busy ? c.surface3 : c.accent, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="mic" size={20} color={busy ? c.muted : c.onAccent} stroke={2.2} />
+          </Tap>
+        ) : (
+          <Tap testID="send" onPress={onSend} disabled={!ready} accessibilityLabel={t('chat.send')} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: ready ? c.accent : c.surface3, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="up" size={20} color={ready ? c.onAccent : c.muted} stroke={2.4} />
+          </Tap>
+        )}
       </View>
     </Center>
   );

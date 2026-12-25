@@ -43,5 +43,8 @@ export function createApi({ baseUrl, getToken = () => null, fetch = globalThis.f
     message: (body) => request('POST', '/v1/messages', body),
     // A model may take a while to answer.
     plan: (body) => request('POST', '/v1/plan', body, { ms: 30_000 }),
+    // A recording or a picture takes longer to send, and to work out.
+    voice: (body) => request('POST', '/v1/voice', body, { ms: 45_000 }),
+    read: (body) => request('POST', '/v1/read', body, { ms: 45_000 }),
   };
 }

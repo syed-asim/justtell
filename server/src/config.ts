@@ -18,6 +18,8 @@ export interface Config {
   devCodes: boolean;
   /** The model that helps with messages the rules don't understand, or null: rules only. */
   ai: AiConfig | null;
+  /** The service that turns a recording into text, or null: no talking to the app. */
+  speech: SpeechConfig | null;
 }
 
 export interface AiConfig {
@@ -29,6 +31,20 @@ export interface AiConfig {
   /** Milliseconds to wait for the model before the rules answer instead. */
   timeout: number;
   /** How many messages a day one person may have sent to the model. */
+  perDay: number;
+  /** Whether the model can look at a picture (a photo of a note or a letter). */
+  vision: boolean;
+}
+
+export interface SpeechConfig {
+  /** openai: OpenAI's API. local: a speech model on your own machine, or any other server with the same "audio/transcriptions" request. */
+  provider: 'openai' | 'local';
+  model: string;
+  key: string | null;
+  baseUrl: string | null;
+  /** Milliseconds to wait for the text of a recording. */
+  timeout: number;
+  /** How many recordings a day one person may have turned into text. */
   perDay: number;
 }
 
@@ -46,7 +62,25 @@ function readAi(env: NodeJS.ProcessEnv, problems: string[]): AiConfig | null {
   if (provider === 'openai' && !key) problems.push('AI_API_KEY is required with AI_PROVIDER=openai.');
   if (provider === 'local' && !baseUrl) problems.push('AI_BASE_URL is required with AI_PROVIDER=local, for example http://localhost:11434/v1');
   if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) problems.push('AI_BASE_URL must start with http:// or https://');
-  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 20_000, 1_000), 120_000), perDay: Math.max(Number(env.AI_PER_DAY) || 300, 1) };
+  // Claude and OpenAI's models can read a picture. A local model often can't, so it has to be said.
+  const sees = (env.AI_VISION || '').trim().toLowerCase();
+  if (sees && !['true', 'false'].includes(sees)) problems.push('AI_VISION must be true or false.');
+  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 20_000, 1_000), 120_000), perDay: Math.max(Number(env.AI_PER_DAY) || 300, 1), vision: sees ? sees === 'true' : provider !== 'local' };
+}
+
+function readSpeech(env: NodeJS.ProcessEnv, problems: string[]): SpeechConfig | null {
+  const provider = (env.SPEECH_PROVIDER || '').trim().toLowerCase();
+  if (!provider || provider === 'none' || provider === 'off') return null;
+  if (provider !== 'openai' && provider !== 'local') { problems.push('SPEECH_PROVIDER must be openai, local or none.'); return null; }
+  const model = (env.SPEECH_MODEL || '').trim();
+  // With OpenAI for both, one key is enough.
+  const key = (env.SPEECH_API_KEY || '').trim() || ((env.AI_PROVIDER || '').trim().toLowerCase() === 'openai' && provider === 'openai' ? (env.AI_API_KEY || '').trim() : '') || null;
+  const baseUrl = (env.SPEECH_BASE_URL || '').trim() || null;
+  if (!model) problems.push(`SPEECH_MODEL is required with SPEECH_PROVIDER=${provider}.`);
+  if (provider === 'openai' && !key) problems.push('SPEECH_API_KEY is required with SPEECH_PROVIDER=openai.');
+  if (provider === 'local' && !baseUrl) problems.push('SPEECH_BASE_URL is required with SPEECH_PROVIDER=local, for example http://localhost:8000/v1');
+  if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) problems.push('SPEECH_BASE_URL must start with http:// or https://');
+  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.SPEECH_TIMEOUT_MS) || 30_000, 1_000), 120_000), perDay: Math.max(Number(env.SPEECH_PER_DAY) || 100, 1) };
 }
 
 const list = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -64,6 +98,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (production && !env.SMTP_URL && !twilio && !googleClientIds.length) problems.push('Nobody could sign in: set GOOGLE_CLIENT_IDS, SMTP_URL or the TWILIO settings.');
   if (production && env.SMTP_URL && !env.MAIL_FROM) problems.push('MAIL_FROM is required with SMTP_URL.');
   const ai = readAi(env, problems);
+  const speech = readSpeech(env, problems);
   if (problems.length) throw new Error(`Check the server settings:\n- ${problems.join('\n- ')}`);
   const proxies = env.TRUST_PROXY;
   return {
@@ -82,5 +117,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     smsPerDay: Number(env.SMS_PER_DAY) || 200,
     devCodes: !production && !env.SMTP_URL && !twilio,
     ai,
+    speech,
   };
 }

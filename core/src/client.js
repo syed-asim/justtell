@@ -8,13 +8,15 @@
 import { createReplica } from './replica.js';
 import { generateId } from './ids.js';
 import { keyOf } from './records.js';
-import { MAX_MESSAGE, cleanSay, liveUndo, makeOffer, openOffer, runMessage, undoableReply, userMessage } from './message.js';
-import { notices, planDue } from './notice.js';
-import { checkActions, offerActions } from './actions.js';
+import { MAX_MESSAGE, cleanSay, foundSay, liveUndo, makeOffer, openOffer, runMessage, undoableReply, userMessage } from './message.js';
+import { morningMessage, notices, planDue } from './notice.js';
+import { checkActions, foundByRules, offerActions } from './actions.js';
 import { toDateKey } from './dates.js';
 import { translate } from './i18n/index.js';
 
 const BATCH = 200;
+/** How much of a shared text is read: a long email, not a book. */
+export const MAX_READ = 6000;
 const RETRY = [5_000, 15_000, 60_000, 300_000];
 
 export function createClient({
@@ -111,8 +113,11 @@ export function createClient({
   }
   const sync = () => inQueue(syncNow);
 
-  /** Sends a message: answered by the server, or on this phone when it can't be reached. */
-  async function sendMessage(raw) {
+  /**
+   * Sends a message: answered by the server, or on this phone when it can't be reached.
+   * `about`: the task whose reminder the message answers, so that "tomorrow at 5" moves that task.
+   */
+  async function sendMessage(raw, { about = null } = {}) {
     const text = String(raw).trim().slice(0, MAX_MESSAGE);
     if (!text) return null;
     const id = generateId();
@@ -124,7 +129,7 @@ export function createClient({
         try {
           while (outbox.length > BATCH) { const first = outbox.slice(0, BATCH); accept(await api.sync({ since: meta.since, ops: first }), first); }
           const sent = [...outbox];
-          const answer = await api.message({ id, text, timeZone: timeZone(), locale: deviceLocale, language: replica.currentLanguage(), context: meta.context, since: meta.since, ops: sent });
+          const answer = await api.message({ id, text, timeZone: timeZone(), locale: deviceLocale, language: replica.currentLanguage(), context: meta.context, since: meta.since, ops: sent, ...(about ? { about } : {}) });
           accept(answer, sent, { context: answer.context });
           retries = 0;
           setStatus({ online: true, lastSync: clock() });
@@ -136,7 +141,7 @@ export function createClient({
         }
       }
       // The server may have handled it before the connection dropped. The ids match, so nothing doubles up.
-      const result = silently(() => runMessage({ replica, id, text, context: meta.context, locale: deviceLocale }));
+      const result = silently(() => runMessage({ replica, id, text, context: meta.context, locale: deviceLocale, about }));
       commit(result.ops, { context: result.context });
       return result.reply;
     });
@@ -196,6 +201,46 @@ export function createClient({
     });
   }
 
+  /**
+   * Reads a text somebody shared ({ text }), or a photo of one ({ image, type }: base64 and its
+   * kind), for things to do. What is found becomes the open proposal: nothing is added before
+   * a yes. The server's model does the reading; without one (or without a connection) a text
+   * is offered as a single task named after its first line, and a photo can't be read.
+   *
+   * @returns {Promise<{ offer: object | null, why: 'found' | 'nothing' | 'unavailable' }>}
+   */
+  function read(input) {
+    const text = typeof input?.text === 'string' ? input.text.trim().slice(0, MAX_READ) : '';
+    const image = typeof input?.image === 'string' && input.image ? { image: input.image, type: String(input.type || 'image/jpeg') } : null;
+    if (!text && !image) return Promise.resolve({ offer: null, why: 'nothing' });
+    const lang = () => replica.currentLanguage();
+    const keep = (actions, say) => {
+      const offer = makeOffer({ id: generateId(), kind: 'found', say, actions, day: today() });
+      commit([], { context: { ...meta.context, offer } });
+      return { offer, why: 'found' };
+    };
+    const byRules = () => {
+      if (image) return { offer: null, why: 'unavailable' };
+      const actions = foundByRules(text);
+      return actions ? keep(actions, translate(lang(), 'a.foundPlain')) : { offer: null, why: 'nothing' };
+    };
+    // Only a link: there is nothing to read in it (pages are not fetched), so it is offered as it is.
+    const link = !image && /^https?:\/\/\S+$/i.test(text);
+    if (link || status.online === false || status.signedOut || !api.read) return Promise.resolve(byRules());
+    return inQueue(async () => {
+      try {
+        const answer = await api.read({ ...(image || { text }), timeZone: timeZone(), locale: locale(), language: lang() });
+        // No model there, or it gave no usable answer: the rules do what they can.
+        if (!answer?.read) return byRules();
+        const actions = answer.offer ? offerActions('found', answer.offer.actions, engine.getTasks(), new Date(clock())) : [];
+        return actions.length ? keep(actions, foundSay(actions, lang())) : { offer: null, why: 'nothing' };
+      } catch (e) {
+        if (e.status === 401) setStatus({ signedOut: true });
+        return byRules();
+      }
+    });
+  }
+
   async function init(userId) {
     const saved = await storage.load();
     if (saved.meta.userId && saved.meta.userId !== userId) { await storage.wipe(); saved.records = []; saved.ops = []; saved.meta = {}; }
@@ -220,6 +265,9 @@ export function createClient({
     offer: () => openOffer(meta.context, new Date(clock())),
     answerOffer,
     plan,
+    read,
+    /** The next morning message to keep ready as a notification, or null: see notice.js. */
+    morning: (at = new Date(clock())) => morningMessage(engine.getTasks(), replica.settings(), at),
     /** Whether this is a moment to ask for a plan without being asked: see notice.js. */
     planDue: (at = new Date(clock())) => !openOffer(meta.context, at) && planDue(engine.getTasks(), replica.settings(), at),
     undoable: () => undoableReply(meta.context, replica),

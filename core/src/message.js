@@ -10,7 +10,7 @@ import { deriveId, generateId } from './ids.js';
 import { createEnglish } from './english.js';
 import { createMultilang } from './multilang.js';
 import { detectLanguage } from './detect.js';
-import { translate } from './i18n/index.js';
+import { plural, translate } from './i18n/index.js';
 import { createReporter } from './report.js';
 import { checkOp, isDeleted, keyOf } from './records.js';
 import { MAX_OFFER, checkActions, offerActions, runActions, sickActions } from './actions.js';
@@ -112,12 +112,13 @@ function undo(replica, steps) {
 /**
  * What the assistant suggests itself (a plan for the day, clearing a sick day) changes
  * nothing until the person says yes. Until then it waits in the context, on the phone:
- *   { id, kind: 'plan' | 'sick' | 'changes', say, actions, day, asked, unasked? }
+ *   { id, kind: 'plan' | 'sick' | 'changes' | 'found', say, actions, day, asked, unasked? }
  * `actions` is a list from actions.js; `asked`: a typed "yes" or "no" answers it (its
  * buttons always do); `unasked`: it came by itself, not as the answer to a message. It
- * lasts for the day it was made on.
+ * lasts for the day it was made on. 'found': tasks read out of a text or a photo; a line
+ * marked `unsure` is a question of its own, and a typed "yes" leaves it out.
  */
-const OFFER_KINDS = ['plan', 'sick', 'changes'];
+const OFFER_KINDS = ['plan', 'sick', 'changes', 'found'];
 const OFFER_SIZE = 16_000;
 
 /** One line of plain text: what a model may write as the sentence of a proposal. */
@@ -127,6 +128,12 @@ export function makeOffer({ id, kind, say, actions, day = todayKey(), unasked = 
   let list = actions.slice(0, MAX_OFFER);
   while (list.length > 1 && JSON.stringify(list).length > OFFER_SIZE) list = list.slice(0, -1);
   return { id, kind, say, actions: list, day, asked: true, ...(unasked ? { unasked: true } : {}) };
+}
+
+/** The sentence above tasks found in a text or a photo: how many, and whether something in it is a question. */
+export function foundSay(actions, lang) {
+  const sure = actions.filter((a) => !a.unsure).length; const asked = actions.length - sure;
+  return [sure ? plural(lang, 'a.foundSay', sure) : '', asked ? plural(lang, sure ? 'a.foundAsk' : 'a.foundOnlyAsk', asked) : ''].filter(Boolean).join(' ');
 }
 
 /** The proposal that is still waiting for an answer today, or null. */
@@ -147,11 +154,15 @@ function fitting(log) {
  * the reply doesn't answer a message.
  * `propose`: { kind, say, actions } from a hosted model, to offer instead of doing it.
  * `answer`: { yes, skip } to the open proposal, from its buttons; `skip` lists the lines to leave out.
+ * `about`: the task whose reminder the person is answering (from its notification). "Tomorrow at 5"
+ * moves that task, and "it" means that task.
  *
- * @returns {{ ops: object[], reply: object, context: object, unclear: boolean, intent: 'sick' | 'plan' | null }}
+ * @returns {{ ops: object[], reply: object, context: object, unclear: boolean, intent: 'sick' | 'plan' | null, loose: boolean }}
  * `unclear`: nothing in the message was understood. `intent`: the message was about the whole day (see sense.js).
+ * `loose`: an answer to a reminder was kept as a new task without a day, for want of a better reading. A server
+ * with a model asks it what was meant instead.
  */
-export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, quiet = false, propose = null, answer = null }) {
+export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, quiet = false, propose = null, answer = null, about = null }) {
   const { engine } = replica;
   const appLanguage = replica.currentLanguage();
   const { lang, replyLang } = detectLanguage(text, appLanguage);
@@ -163,6 +174,10 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     const options = { getSettings: replica.settings, replyLang };
     const assistant = lang === 'en' ? createEnglish(engine, options) : createMultilang(engine, lang, options);
     const reporter = createReporter({ engine, assistant, code: lang, replyLang });
+    // Answering a reminder: that task is the one just talked about (so "4pm" or "tomorrow" alone
+    // is a new time for it: see `correction` in report.js), and no older question is still open.
+    const subject = typeof about === 'string' ? engine.getTask(about) : null;
+    if (subject) context = { ...context, pending: null, queue: [], lastTaskId: subject.id, at: Date.now() };
     reporter.setContext(context);
     const say = (key, params) => ({ message: translate(replyLang, `a.${key}`, params), actionLog: [], queries: [] });
     const steps = Array.isArray(context?.undo) ? JSON.parse(JSON.stringify(context.undo)) : [];
@@ -187,7 +202,7 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
       const live = offer.actions.filter((a, i) => !skip.includes(i) && (!a.id || (offer.kind === 'changes' ? all.has(a.id) : all.get(a.id)?.status === 'pending')));
       if (!live.length) return say('offerGone');
       try {
-        const done = runActions({ engine, assistant, actions: checkActions(live, [...all.keys()], MAX_OFFER), replyLang, summary: { plan: 'planned', sick: 'cleared' }[offer.kind] || null });
+        const done = runActions({ engine, assistant, actions: checkActions(live, [...all.keys()], MAX_OFFER), replyLang, summary: { plan: 'planned', sick: 'cleared', found: 'found' }[offer.kind] || null });
         reporter.setContext({ ...context, pending: null, queue: [], lastTaskId: done.lastTaskId || context?.lastTaskId || null });
         return done;
       } catch (e) {
@@ -198,11 +213,13 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     const typed = text.trim();
     const offered = !answer && !actions && propose && OFFER_KINDS.includes(propose.kind) ? offerActions(propose.kind, propose.actions, engine.getTasks()) : [];
     if (answer) result = offer ? settle(Boolean(answer.yes), Array.isArray(answer.skip) ? answer.skip : []) : say('offerGone');
-    else if (!actions && offer?.asked && (assistant.says.yes(typed) || assistant.says.no(typed))) result = settle(assistant.says.yes(typed));
+    // A typed "yes" is a yes to what was read for certain: a line that is itself a question stays out.
+    else if (!actions && offer?.asked && (assistant.says.yes(typed) || assistant.says.no(typed))) result = settle(assistant.says.yes(typed), offer.actions.flatMap((a, i) => (a.unsure ? [i] : [])));
     else if (offered.length) {
       const n = new Set(offered.map((a) => a.id).filter(Boolean)).size;
-      const fallback = propose.kind === 'plan' ? say('planSay') : propose.kind === 'sick' ? say('sickSay') : say(offered.some((a) => a.do === 'delete') ? 'deleteMany' : 'confirmMany', { n });
-      result = suggest(propose.kind, (propose.kind === 'changes' ? '' : cleanSay(propose.say)) || fallback.message, offered);
+      const fallback = propose.kind === 'plan' ? say('planSay') : propose.kind === 'sick' ? say('sickSay') : propose.kind === 'found' ? { message: foundSay(offered, replyLang) } : say(offered.some((a) => a.do === 'delete') ? 'deleteMany' : 'confirmMany', { n });
+      // Only a plan and a sick day are introduced in a model's own words.
+      result = suggest(propose.kind, (['plan', 'sick'].includes(propose.kind) ? cleanSay(propose.say) : '') || fallback.message, offered);
     } else if (actions) {
       // Checked here as well, against the tasks as they are now.
       try {
@@ -250,7 +267,11 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     let history = undone ? steps.slice(0, -1) : ops.length ? [...steps, { reply: replyId(id), changes: reverse(ops, before) }].slice(-UNDO_STEPS) : steps;
     while (history.length && JSON.stringify(history).length > UNDO_SIZE) history = history.slice(1);
     ops.push(replica.put('message', replyId(id), { body }));
-    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history, ...(nextOffer ? { offer: nextOffer } : {}) }, unclear: Boolean(result.unclear), intent };
+    // An answer to a reminder that the rules could only keep as a new task without a day ("they
+    // never picked up"): most likely it says something about the reminded task instead.
+    const made = subject && !actions && body.log.length === 1 && body.log[0].type === 'ADDED' ? engine.getTask(body.log[0].taskId) : null;
+    const loose = Boolean(made && !made.dueDate && !made.repeat);
+    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history, ...(nextOffer ? { offer: nextOffer } : {}) }, unclear: Boolean(result.unclear), intent, loose };
   } finally {
     engine.setIdSource(null);
     setLocale(localeBefore);

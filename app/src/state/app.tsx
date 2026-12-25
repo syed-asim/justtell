@@ -24,6 +24,8 @@ export interface AppValue {
   theme: ThemeChoice; setTheme(theme: ThemeChoice): void;
   /** The server has a model to help with messages. Only changes how the first screen looks; nothing about the model is known here. */
   ai: boolean;
+  /** The server can turn a recording into text, and its model can read a photo. Remembered like `ai`. */
+  voice: boolean; photo: boolean;
   finishSignIn(result: SignIn): Promise<void>; signInWithGoogle(): Promise<boolean>;
   rename(name: string): Promise<void>; signOut(): Promise<void>; deleteAccount(): Promise<void>;
 }
@@ -43,7 +45,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [again, setAgain] = useState(false);
   const [chosen, setChosen] = useState<Language | null>(() => kv.get('language') as Language | null);
   const [theme, setThemeState] = useState<ThemeChoice>(() => (kv.get('theme') as ThemeChoice | null) || 'system');
-  const [ai, setAi] = useState(() => kv.get('ai') === '1');
+  const [server, setServer] = useState(() => ({ ai: kv.get('ai') === '1', voice: kv.get('voice') === '1', photo: kv.get('photo') === '1' }));
+  const { ai, voice, photo } = server;
   const current = useRef<Session | null>(null);
   const api = useMemo(() => createBackend(() => current.current?.token ?? null), []);
 
@@ -105,7 +108,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Remembered, so the app looks the same when it is opened without a connection.
   useEffect(() => {
     if (phase !== 'ready') return;
-    api.config().then((server) => { const has = Boolean(server.ai); kv.set('ai', has ? '1' : '0'); setAi(has); }).catch(() => {});
+    api.config().then((s) => {
+      const has = { ai: Boolean(s.ai), voice: Boolean(s.voice), photo: Boolean(s.ai && s.photo) };
+      for (const [key, on] of Object.entries(has)) kv.set(key, on ? '1' : '0');
+      setServer(has);
+    }).catch(() => {});
   }, [phase, api]);
 
   // Phones set the text direction once, at start. Changing it needs a restart of the app.
@@ -127,7 +134,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setClient(null); setAgain(false); setPhase('signedOut');
     };
     return {
-      phase, user: session?.user ?? null, client, api, again, language, rtl, t, theme, ai,
+      phase, user: session?.user ?? null, client, api, again, language, rtl, t, theme, ai, voice, photo,
       startAgain: () => setAgain(true),
       cancelAgain: () => setAgain(false),
       setLanguage: (l) => { kv.set('language', l); setChosen(l); client?.setSetting('language', l); },
@@ -162,7 +169,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       signOut: async () => { await api.signOut().catch(() => {}); await forget(); },
       deleteAccount: async () => { await api.deleteAccount(); await forget(); },
     };
-  }, [phase, session, client, api, again, language, rtl, theme, ai, keep, openAccount]);
+  }, [phase, session, client, api, again, language, rtl, theme, ai, voice, photo, keep, openAccount]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

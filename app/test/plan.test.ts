@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createReplica, toDateKey, toTimeKey, addDays, type TaskInput } from '@justtell/core';
-import { MAX_PLANNED, planReminders } from '../src/reminders/plan.ts';
+import { morningMessage } from '@justtell/core';
+import { MAX_PLANNED, planMorning, planReminders, wishOf } from '../src/reminders/plan.ts';
 
 const now = new Date(2026, 2, 11, 10, 0); // a Wednesday
 const day = (n: number) => toDateKey(addDays(now, n));
@@ -62,3 +63,50 @@ test('never more than the phone allows, soonest first, and stable ids', () => {
 });
 
 test('the text follows the language', () => assert.match(plan([{ title: 'Pan', dueDate: day(1), dueTime: '17:00' }], { language: 'es' })[0]!.body, /^(Vence|Para|Fecha)/));
+
+test('the morning message says how much the day holds, what comes first, and offers a plan', () => {
+  const evening = new Date(2026, 2, 10, 20, 0);
+  const { engine } = createReplica({ now: () => evening.getTime() });
+  for (const t of [{ title: 'Dentist', dueDate: day(0), dueTime: '15:00' }, { title: 'Report', dueDate: day(0) }, { title: 'Bread', dueDate: day(0) }, { title: 'Bank', dueDate: day(0) }] as TaskInput[]) engine.createTask(t);
+  const message = morningMessage(engine.getTasks(), { defaultReminderTime: '09:00' }, evening);
+  const p = planMorning(message, { now: evening.getTime(), language: 'en' })!;
+  assert.equal(when(p), `${day(0)} 08:00`);
+  assert.equal(p.title, '4 things for today');
+  assert.equal(p.body, 'First: Dentist, 3:00 PM. Shall I plan the day?');
+  assert.equal(p.morning, day(0));
+  assert.ok(p.id.startsWith(`jt|morning|${day(0)}|`));
+  // The same message is not scheduled twice; a changed one replaces it.
+  assert.equal(planMorning(message, { now: evening.getTime(), language: 'en' })!.id, p.id);
+  engine.createTask({ title: 'Call Sam', dueDate: day(0) });
+  assert.notEqual(planMorning(morningMessage(engine.getTasks(), {}, evening), { now: evening.getTime(), language: 'en' })!.id, p.id);
+  // In the person's language, with its own digits.
+  const ar = planMorning(message, { now: evening.getTime(), language: 'ar' })!;
+  assert.notEqual(ar.title, p.title);
+  assert.ok(!/\{/.test(`${ar.title}${ar.body}`));
+});
+
+test('no morning message without one to give, or once its time has passed', () => {
+  assert.equal(planMorning(null, { now: now.getTime(), language: 'en' }), null);
+  const at = new Date(2026, 2, 11, 8, 0);
+  assert.equal(planMorning({ at, day: day(0), n: 4, first: null }, { now: at.getTime(), language: 'en' }), null);
+  assert.equal(planMorning({ at, day: day(0), n: 4, first: null }, { now: at.getTime() - 1000, language: 'en' })!.body, 'Shall I plan the day?');
+});
+
+test('an answer typed on a reminder is told to the assistant, about that task', () => {
+  const on = { pending: true, planWords: 'Plan my day' };
+  assert.deepEqual(wishOf({ action: 'tell', text: '  moved to Friday ', taskId: 't1' }, on), { do: 'say', text: 'moved to Friday', about: 't1' });
+  assert.deepEqual(wishOf({ action: 'tell', text: 'done already', taskId: 't1' }, { ...on, pending: false }), { do: 'say', text: 'done already', about: null }, 'a finished task is not what the words are about');
+  assert.deepEqual(wishOf({ action: 'tell', text: '   ', taskId: 't1' }, on), { do: 'open', taskId: 't1' }, 'nothing typed: the task is shown');
+  assert.deepEqual(wishOf({ action: 'done', taskId: 't1' }, on), { do: 'done', taskId: 't1' });
+  assert.deepEqual(wishOf({ action: 'snooze', taskId: 't1' }, on), { do: 'snooze', taskId: 't1' });
+  assert.deepEqual(wishOf({ action: 'expo.modules.notifications.actions.DEFAULT', taskId: 't1' }, on), { do: 'open', taskId: 't1' });
+  assert.equal(wishOf({ action: 'done', taskId: 't1' }, { ...on, pending: false }), null);
+  assert.equal(wishOf({ action: 'done' }, on), null);
+});
+
+test('the morning message: its button asks for a plan, typed words are sent as they are, a tap opens today', () => {
+  const on = { pending: false, planWords: 'Plan my day' };
+  assert.deepEqual(wishOf({ action: 'plan', morning: '2026-03-11' }, on), { do: 'say', text: 'Plan my day', about: null });
+  assert.deepEqual(wishOf({ action: 'tell', text: 'I am sick today', morning: '2026-03-11' }, on), { do: 'say', text: 'I am sick today', about: null });
+  assert.deepEqual(wishOf({ action: 'expo.modules.notifications.actions.DEFAULT', morning: '2026-03-11' }, on), { do: 'home' });
+});

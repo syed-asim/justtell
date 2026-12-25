@@ -1,21 +1,32 @@
 import cors from '@fastify/cors';
 import Fastify, { type FastifyRequest } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
-import { LANGUAGES, MAX_CONTEXT, MAX_MESSAGE, replyId, type Message } from '@justtell/core';
-import { AiFailure, createInterpreter, fillName, type Answer, type Interpreter } from './ai/index.ts';
-import { answer, planMoment, planOffer, safeTimeZone, type MessageRequest, type Moment } from './assistant.ts';
+import { LANGUAGES, MAX_CONTEXT, MAX_MESSAGE, MAX_READ, replyId, type Message } from '@justtell/core';
+import { AiFailure, createInterpreter, fillName, type Answer, type Interpreter, type Picture } from './ai/index.ts';
+import { answer, foundOffer, planMoment, planOffer, readMoment, safeTimeZone, type MessageRequest, type Moment } from './assistant.ts';
 import { cleanName, createAuth, type Session } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { Refused } from './errors.ts';
 import { createBurstLimit, createLimits } from './limits.ts';
 import { createSenders, type Senders } from './senders.ts';
+import { MAX_AUDIO, audioKind, createTranscriber, type Transcriber } from './speech.ts';
 import { allRecords, applyOps, changesSince, lockUser } from './sync.ts';
 
-export interface AppOptions { db: Db; config: Config; senders?: Senders; googleKeys?: JWTVerifyGetKey; logger?: boolean; /** For tests: a model that is not a real one. */ interpreter?: Interpreter | null }
+export interface AppOptions { db: Db; config: Config; senders?: Senders; googleKeys?: JWTVerifyGetKey; logger?: boolean; /** For tests: a model that is not a real one. */ interpreter?: Interpreter | null; /** For tests: a speech service that is not a real one. */ transcriber?: Transcriber | null }
 type Body = Record<string, unknown>;
 
-export async function createApp({ db, config, senders = createSenders(config), googleKeys, logger = false, interpreter = createInterpreter(config.ai) }: AppOptions) {
+/** A photo of a page, made smaller on the phone first, is a few hundred kilobytes. */
+const MAX_IMAGE = 4 * 1024 * 1024;
+const PICTURES = ['image/jpeg', 'image/png', 'image/webp'];
+/** The bytes of something sent as base64, or null when it isn't that, is empty or is too big. */
+function bytesOf(v: unknown, max: number): Buffer | null {
+  if (typeof v !== 'string' || !v || v.length > Math.ceil(max / 3) * 4 + 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(v)) return null;
+  const bytes = Buffer.from(v, 'base64');
+  return bytes.length && bytes.length <= max ? bytes : null;
+}
+
+export async function createApp({ db, config, senders = createSenders(config), googleKeys, logger = false, interpreter = createInterpreter(config.ai), transcriber = createTranscriber(config.speech) }: AppOptions) {
   const hops = config.trustProxy;
   const app = Fastify({
     bodyLimit: 2 * 1024 * 1024,
@@ -45,8 +56,9 @@ export async function createApp({ db, config, senders = createSenders(config), g
   const signedIn = async (req: FastifyRequest): Promise<Session> => { const s = await auth.session(req.headers.authorization); burst(s.userId); return s; };
 
   app.get('/health', async () => { await db.query('SELECT 1'); return { ok: true }; });
-  // `ai` only says whether the server has a model. Which one, and its key, never leave the server.
-  app.get('/v1/config', async () => ({ ...auth.available(), ai: Boolean(interpreter) }));
+  // `ai` only says whether the server has a model, `voice` whether it can turn speech into text,
+  // `photo` whether its model can read a picture. Which ones, and their keys, never leave the server.
+  app.get('/v1/config', async () => ({ ...auth.available(), ai: Boolean(interpreter), voice: Boolean(transcriber), photo: Boolean(interpreter?.vision) }));
 
   app.post('/v1/auth/start', async (req) => { const b = body(req); return auth.start(b.to, languageOf(b.language), req.ip); });
   app.post('/v1/auth/verify', async (req) => { const b = body(req); return auth.verify(b.challengeId, b.code, b.device, languageOf(b.language), req.ip); });
@@ -86,7 +98,9 @@ export async function createApp({ db, config, senders = createSenders(config), g
     if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id)) throw new Refused('bad_request');
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_MESSAGE) throw new Refused('bad_request');
     if (JSON.stringify(b.context ?? null).length > MAX_CONTEXT) throw new Refused('bad_request');
-    const input = { id, text: text.trim(), timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language) };
+    // An answer to a reminder names the task it is about. One that isn't there is simply not used.
+    const about = typeof b.about === 'string' && /^[\w-]{8,64}$/.test(b.about) ? b.about : null;
+    const input = { id, text: text.trim(), timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language), about };
     /** One go at answering. With a model at hand and a message it could help with, nothing is saved yet and the question for the model comes back instead. */
     const attempt = (mayAsk: boolean, actions: unknown[] | null = null, propose: MessageRequest['propose'] = null) => db.tx(async (q) => {
       let { rev, rejected } = await applyOps(q, userId, await lockUser(q, userId), b.ops);
@@ -125,6 +139,51 @@ export async function createApp({ db, config, senders = createSenders(config), g
     const moment = planMoment(day);
     const got = moment ? await askModel(req, userId, '', moment) : null;
     return { offer: got ? planOffer(day, got) : null };
+  });
+
+  // What the person said, as text. The recording goes to the speech service once and is
+  // not kept or logged; the phone then sends the text as an ordinary message.
+  app.post('/v1/voice', { bodyLimit: 5 * 1024 * 1024 }, async (req) => {
+    const { userId } = await signedIn(req);
+    const b = body(req);
+    if (!transcriber) throw new Refused('no_voice', 404);
+    const type = audioKind(b.type);
+    const audio = bytesOf(b.audio, MAX_AUDIO);
+    if (!type || !audio) throw new Refused('bad_request');
+    await limit('speech', userId, config.speech?.perDay ?? 100, 86_400);
+    // The app's language is a hint for the speech service. English is the app's default, and
+    // many people speak another language than their phone shows: then the service tells by itself.
+    const language = languageOf(b.language);
+    try {
+      return { text: (await transcriber.transcribe({ audio, type, language: language === 'en' ? null : language })).slice(0, MAX_MESSAGE) };
+    } catch (error) {
+      req.log.warn({ speech: error instanceof AiFailure ? error.reason : 'error' }, 'a recording was not turned into text');
+      throw new Refused('voice_failed', 502);
+    }
+  });
+
+  // The things to do in a text or a photo somebody shared. Nothing is stored or changed
+  // here: the answer is a proposal for the phone to show. `read` says whether a model
+  // looked at it at all; when not, the phone does what it can by itself.
+  app.post('/v1/read', { bodyLimit: 7 * 1024 * 1024 }, async (req) => {
+    const { userId } = await signedIn(req);
+    const b = body(req);
+    const text = typeof b.text === 'string' ? b.text.trim().slice(0, MAX_READ) : '';
+    const picture = b.image === undefined || b.image === null ? null : bytesOf(b.image, MAX_IMAGE);
+    if (b.image !== undefined && b.image !== null && (!picture || !PICTURES.includes(b.type as string))) throw new Refused('bad_request');
+    if (!picture && !text) throw new Refused('bad_request');
+    if (!interpreter || (picture && !interpreter.vision)) return { read: false, offer: null };
+    const timeZone = safeTimeZone(b.timeZone);
+    try {
+      await limit('ai', userId, config.ai?.perDay ?? 300, 86_400);
+      const moment = readMoment({ timeZone, language: languageOf(b.language) });
+      const found = await interpreter.read(picture ? { ...moment, image: { data: b.image as string, type: b.type as Picture['type'] } } : { ...moment, text });
+      return found ? { read: true, offer: foundOffer(timeZone, found) } : { read: false, offer: null };
+    } catch (error) {
+      const reason = error instanceof AiFailure ? error.reason : error instanceof Refused ? 'daily limit' : 'error';
+      req.log.warn({ ai: reason }, 'the model did not read what was shared');
+      return { read: false, offer: null };
+    }
   });
 
   async function askModel(req: FastifyRequest, userId: string, text: string, moment: Moment): Promise<Answer | null> {

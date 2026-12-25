@@ -9,9 +9,9 @@
 import type { AiConfig } from '../config.ts';
 import { createAnthropic } from './anthropic.ts';
 import { createOpenAi } from './openai.ts';
-import { readAnswer, type Answer, type Question, type TaskBrief } from './prompt.ts';
+import { readAnswer, readFound, type Answer, type Picture, type Question, type TaskBrief } from './prompt.ts';
 
-export type { Answer, Mode, Question, TaskBrief } from './prompt.ts';
+export type { Answer, Mode, Picture, Question, TaskBrief } from './prompt.ts';
 export { fillName } from './prompt.ts';
 
 export { AiFailure } from './failure.ts';
@@ -21,19 +21,32 @@ export type Provider = (question: Question) => Promise<unknown>;
 
 export interface TaskForModel extends Omit<TaskBrief, 'ref'> { id: string }
 export interface Interpreter {
-  /** Actions for a message (or for a plan, or a sick day: see `mode`), not yet checked, or null when the model has none to offer. */
-  interpret(input: Omit<Question, 'tasks'> & { tasks: TaskForModel[] }): Promise<Answer | null>;
+  /** Actions for a message (or for a plan, or a sick day: see `mode`), not yet checked, or null when the model has none to offer. `about`: a task id. */
+  interpret(input: Omit<Question, 'tasks' | 'image'> & { tasks: TaskForModel[] }): Promise<Answer | null>;
+  /**
+   * The things to do in a text, or in a photo of one, as new tasks ('add' actions), not yet
+   * checked. An empty list when there is nothing to do in it; null when the model gave no
+   * usable answer. The person's own tasks are not part of the question.
+   */
+  read(input: Pick<Question, 'language' | 'today' | 'weekday' | 'time'> & ({ text: string; image?: null } | { image: Picture; text?: null })): Promise<unknown[] | null>;
+  /** Whether the model can look at a photo. */
+  vision: boolean;
 }
 
 export function createInterpreter(config: AiConfig | null, { fetch: fetcher, provider }: { fetch?: typeof fetch; provider?: Provider } = {}): Interpreter | null {
   if (!config) return null;
   const ask = provider ?? (config.provider === 'anthropic' ? createAnthropic(config, fetcher) : createOpenAi(config, fetcher));
   return {
-    async interpret({ tasks, ...rest }) {
+    vision: config.vision,
+    async interpret({ tasks, about, ...rest }) {
       // The model gets "t1", "t2"… instead of the real ids.
       const ids = new Map<string, string>();
       const brief = tasks.map(({ id, ...task }, i) => { const ref = `t${i + 1}`; ids.set(ref, id); return { ref, ...task }; });
-      return readAnswer(await ask({ ...rest, tasks: brief }), ids);
+      const subject = about ? [...ids].find(([, id]) => id === about)?.[0] ?? null : null;
+      return readAnswer(await ask({ ...rest, about: subject, tasks: brief }), ids);
+    },
+    async read({ text, image, ...moment }) {
+      return readFound(await ask({ ...moment, mode: 'read', text: image ? '' : text ?? '', image: image ?? null, tasks: [] }), image ? null : text ?? '');
     },
   };
 }

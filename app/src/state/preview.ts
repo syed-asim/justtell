@@ -3,7 +3,7 @@
  * see tools/make-preview.mjs). Accounts live in this browser only. It uses the same merge and
  * message code as the real server, and has none of its protection: never use it for anything real.
  */
-import { ApiError, addDays, checkOp, createReplica, formatTime, hasFixedTime, keyOf, mergeOp, planScope, replyId, runMessage, toDateKey, toTimeKey, todayKey, type Action, type Api, type Context, type DataRecord, type Op, type Task, type User } from '@justtell/core';
+import { ApiError, MAX_FOUND, addDays, checkOp, createReplica, formatTime, generateId, hasFixedTime, keyOf, mergeOp, planScope, replyId, runMessage, toDateKey, toTimeKey, todayKey, translate, type Action, type Api, type Context, type DataRecord, type Op, type Task, type User } from '@justtell/core';
 
 type Stored = DataRecord & { rev: number };
 interface Account { user: User; rev: number; records: Record<string, Stored> }
@@ -63,6 +63,53 @@ function sampleSickDay(tasks: Task[], now: Date, language: string): Action[] {
   ];
 }
 
+/**
+ * A stand-in for reading a text: it is taken sentence by sentence, and each sentence that
+ * names a day and that the rules would make a task of is offered, with that sentence as the
+ * words it came from. A text of one sentence is offered as the rules read it. A real server
+ * gives the whole text to a model, which also understands what the rules can't.
+ */
+export function sampleRead(text: string, language: string, locale: string | null = null): Action[] {
+  const found: Action[] = [];
+  const sentences = text.split(/(?<=[.!?۔।])\s+|(?<=[。！？])|\n+/u).map((s) => s.trim()).filter(Boolean).slice(0, 40);
+  for (const said of sentences) {
+    const replica = createReplica({ language });
+    runMessage({ replica, id: generateId(), text: said, context: null, locale });
+    for (const task of replica.engine.getTasks()) {
+      if (sentences.length > 1 && !task.dueDate && !task.repeat) continue;
+      const guessed = task.guessed.filter((g): g is 'date' | 'time' => g === 'date' || g === 'time');
+      found.push({ do: 'add', title: task.title, date: task.dueDate, time: task.dueTime, repeat: null, said, ...(guessed.length ? { guessed } : {}) });
+    }
+  }
+  return found.slice(0, MAX_FOUND);
+}
+
+/** The preview can't see a photo. It answers as if the photo showed this note; the last line as if it was hard to read. */
+export const SAMPLE_NOTE: Record<string, string> = {
+  en: 'Send the signed form on Friday. Book the hall for Saturday at 6 PM. Bring the invoices tomorrow.',
+  es: 'Envía el formulario firmado el viernes. Reserva la sala para el sábado a las 18:00. Trae las facturas mañana.',
+  fr: 'Envoyer le formulaire signé vendredi. Réserver la salle samedi à 18h. Apporter les factures demain.',
+  pt: 'Enviar o formulário assinado na sexta-feira. Reservar a sala no sábado às 18h. Trazer as faturas amanhã.',
+  de: 'Das unterschriebene Formular am Freitag schicken. Den Saal für Samstag um 18 Uhr buchen. Die Rechnungen morgen mitbringen.',
+  id: 'Kirim formulir yang sudah ditandatangani hari Jumat. Pesan aula untuk hari Sabtu jam 6 sore. Bawa faktur besok.',
+  ru: 'Отправить подписанную форму в пятницу. Забронировать зал на субботу в 18:00. Принести счета завтра.',
+  ar: 'أرسل النموذج الموقّع يوم الجمعة. احجز القاعة يوم السبت الساعة 6 مساءً. أحضر الفواتير غدًا.',
+  hi: 'शुक्रवार को हस्ताक्षर किया हुआ फ़ॉर्म भेजना है। शनिवार शाम 6 बजे के लिए हॉल बुक करना है। कल बिल लाने हैं।',
+  ur: 'جمعے کو دستخط شدہ فارم بھیجنا ہے۔ ہفتے کی شام 6 بجے کے لیے ہال بُک کرنا ہے۔ کل بل لانے ہیں۔',
+  bn: 'শুক্রবার সই করা ফর্ম পাঠাতে হবে। শনিবার সন্ধ্যা ৬টায় হল বুক করতে হবে। আগামীকাল বিলগুলো আনতে হবে।',
+  zh: '周五把签好的表格发过去。周六下午6点订会议厅。明天把发票带来。',
+};
+
+export function sampleFromPhoto(language: string, locale: string | null = null): Action[] {
+  const found = sampleRead(SAMPLE_NOTE[language] || SAMPLE_NOTE.en!, SAMPLE_NOTE[language] ? language : 'en', locale);
+  const last = found.at(-1);
+  if (found.length > 1 && last?.do === 'add') last.unsure = true;
+  return found;
+}
+
+/** What the sample recording "says": the example sentences, one after the other. */
+let spoken = 0;
+
 export function createPreviewBackend(getToken: () => string | null): Api {
   // The other phone on the page changed something: look, as an app does when it's opened.
   page.addEventListener?.('storage', (e) => { if (e.key === KEY) document.dispatchEvent(new Event('visibilitychange')); });
@@ -98,8 +145,8 @@ export function createPreviewBackend(getToken: () => string | null): Api {
   });
 
   return {
-    // No model is connected here: messages are read by the rules, in the page, and a stand-in (above) makes the plan and the sick day. Offline shows the plain look.
-    config: () => request(() => ({ google: false, email: true, phone: true, dev: true, ai: true })),
+    // No model is connected here: messages are read by the rules, in the page, and stand-ins (above) make the plan and the sick day, read a text or a photo, and "hear" a recording. Offline shows the plain look.
+    config: () => request(() => ({ google: false, email: true, phone: true, dev: true, ai: true, voice: true, photo: true })),
     startCode: (to) => request((w, save) => {
       const text = to.trim().toLowerCase();
       const phone = text.replace(/[\s().-]/g, '');
@@ -135,7 +182,7 @@ export function createPreviewBackend(getToken: () => string | null): Api {
     exportData: () => request((w) => Object.values(mine(w).records)),
     sync: ({ since, ops }) => request((w, save) => { const a = mine(w); const rejected = store(a, ops); if (ops.length) save(); return news(a, since, rejected); }),
     message: (input) => request((w, save) => {
-      const { id, text, context, language, locale, since, ops } = input as { id: string; text: string; context: Context; language: string; locale: string | null; since: number; ops: Op[] };
+      const { id, text, context, language, locale, since, ops, about } = input as { id: string; text: string; context: Context; language: string; locale: string | null; since: number; ops: Op[]; about?: string | null };
       const a = mine(w);
       const rejected = store(a, ops);
       save();
@@ -144,7 +191,7 @@ export function createPreviewBackend(getToken: () => string | null): Api {
       const run = (propose: Parameters<typeof runMessage>[0]['propose'] = null) => {
         const replica = createReplica({ language });
         replica.load(Object.values(a.records).filter((r) => r.kind !== 'message'));
-        return { ...runMessage({ replica, id, text, context, locale, propose }), tasks: replica.engine.getTasks() };
+        return { ...runMessage({ replica, id, text, context, locale, propose, about }), tasks: replica.engine.getTasks() };
       };
       let result = run();
       // About the whole day: offered, as a server with a model would, from the stand-in above.
@@ -160,6 +207,12 @@ export function createPreviewBackend(getToken: () => string | null): Api {
       replica.load(Object.values(mine(w).records).filter((r) => r.kind !== 'message'));
       const actions = samplePlan(replica.engine.getTasks(), new Date());
       return { offer: actions.length ? { kind: 'plan' as const, say: '', actions } : null };
+    }),
+    voice: ({ language }) => request((w) => { mine(w); return { text: translate(language, `ex.${(spoken++ % 3) + 1}`) }; }),
+    read: (body) => request((w) => {
+      mine(w);
+      const actions = 'image' in body ? sampleFromPhoto(body.language, body.locale) : sampleRead(body.text, body.language, body.locale);
+      return { read: true, offer: actions.length ? { kind: 'found' as const, actions } : null };
     }),
   };
 }

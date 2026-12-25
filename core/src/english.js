@@ -37,6 +37,10 @@ export function createEnglish(T, { getSettings }) {
   const WD_FULL = '(sunday|monday|tuesday|wednesday|thursday|friday|saturday)';
   const WD_SHORT = '(sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat)';
   const PART = '(morning|afternoon|evening|night)';
+  const HOUR_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+  const HOUR_WORD = `(${Object.keys(HOUR_WORDS).join('|')})`;
+  const MINUTE_WORDS = { 'oh five': 5, ten: 10, fifteen: 15, twenty: 20, 'twenty five': 25, thirty: 30, 'thirty five': 35, forty: 40, 'forty five': 45, fifty: 50, 'fifty five': 55 };
+  const MINUTE_WORD = '(oh[\\s-]five|twenty[\\s-]five|thirty[\\s-]five|forty[\\s-]five|fifty[\\s-]five|ten|fifteen|twenty|thirty|forty|fifty)';
   const PREP = '(?:\\b(?:due|on|by|for|until|till|before|from|starting)\\s+)?';
   const PART_TIMES = { morning: '09:00', afternoon: '15:00', evening: '18:00', night: '20:00' };
 
@@ -280,6 +284,17 @@ export function createEnglish(T, { getSettings }) {
       r.time = `${pad2(h)}:${pad2(min)}`;
       return true;
     };
+    // A time in words, the way speech comes out as text: "at ten", "at five thirty", "at half past nine", "at three pm".
+    if (!r.time) take(new RegExp(`\\b(?:at|by|around|before)\\s+(half|(?:a\\s+)?quarter)\\s+(past|to)\\s+${HOUR_WORD}\\b(?:\\s*(a\\.?m\\.?|p\\.?m\\.?)(?=[\\s,.!?;]|$))?`, 'i'), (m) => {
+      const half = /^half$/i.test(m[1]); const to = /^to$/i.test(m[2]);
+      if (half && to) return false;
+      const hour = HOUR_WORDS[m[3].toLowerCase()];
+      return setTime(to ? (hour + 10) % 12 + 1 : hour, half ? 30 : to ? 45 : 15, m[4]);
+    });
+    const spoken = (m) => setTime(HOUR_WORDS[m[1].toLowerCase()], m[2] ? MINUTE_WORDS[m[2].toLowerCase().replace(/[\s-]+/g, ' ')] : 0, /^[ap]/i.test(m[3] || '') ? m[3] : null);
+    if (!r.time) take(new RegExp(`\\b(?:at|by|around|before)\\s+${HOUR_WORD}(?:[\\s-]+${MINUTE_WORD})?\\s*(a\\.?m\\.?|p\\.?m\\.?|o['’]?clock)(?=[\\s,.!?;]|$)`, 'i'), spoken);
+    // Without "pm" or "o'clock", only where a time can end: "at one more shop" is no time.
+    if (!r.time) take(new RegExp(`\\b(?:at|around)\\s+${HOUR_WORD}(?:[\\s-]+${MINUTE_WORD})?(?=\\s*(?:$|[,.!?;]|(?:tonight|today|tomorrow|on|this|next|every|each|sharp|in\\s+the|at\\s+night|and|then|with|for)\\b))`, 'i'), spoken);
     if (!r.time) take(/(?:\b(?:at|by|around|from|before)\s+|@\s*|\b)(\d{1,2})[:.](\d{2})\s*(a\.?m\.?|p\.?m\.?)?(?=[\s,.!?;]|$)/i, (m) => setTime(Number(m[1]), Number(m[2]), m[3]));
     if (!r.time) take(/(?:\b(?:at|by|around|from|before)\s+|@\s*|\b)(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)(?=[\s,.!?;]|$)/i, (m) => setTime(Number(m[1]), 0, m[2]));
     if (!r.time) take(/\b(?:at|@|around)\s+(\d{1,2})\b(?!\s*(?:st|nd|rd|th|%|\/|:|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|people|pages?|items?|percent))/i, (m) => setTime(Number(m[1]), 0, null));
@@ -1167,6 +1182,8 @@ export function createEnglish(T, { getSettings }) {
     // "Hmm not sure", "ok great thanks", "I love milk": talk, not a task.
     const talk = englishTalk(bare);
     if (talk && !extractWhen(bare, now).found) return reply(talk === 'thanks' ? "You're welcome." : "Okay. I didn't add anything.");
+    // "Not today", "not now": an answer, not a task called "Not".
+    if (/^(?:no[,.]?\s+)?not\s+(?:today|tonight|now|right now|yet|this (?:morning|afternoon|evening|week))$/i.test(bare)) return reply("Okay. I didn't add anything.");
 
     if ((m = bare.match(COULDNT))) return withTarget(m[1], history, 'pending', 'couldnt');
     if (!isQuestion && (m = bare.match(DONE_I))) return withTarget(m[1], history, 'pending', 'complete');

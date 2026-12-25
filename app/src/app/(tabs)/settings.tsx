@@ -7,14 +7,14 @@ import { askPermission, getPermission, type Permission } from '../../reminders';
 import { useApp, useData, type ThemeChoice } from '../../state/app';
 import { saveFile } from '../../state/export-file';
 import { TimePicker } from '../../ui/dates';
-import { Button, Field, Group, Header, Row, Segments, T } from '../../ui/kit';
+import { Button, Field, Group, Header, Row, Segments, Switch, T } from '../../ui/kit';
 import { Picker, Sheet, useOverlay } from '../../ui/overlay';
 import { useTheme } from '../../ui/theme';
 
 const SNOOZE = [5, 10, 15, 30, 60];
 
 export default function SettingsScreen() {
-  const { t, user, language, setLanguage, theme, setTheme, rename, signOut, deleteAccount, api, errorText } = useApp();
+  const { t, user, language, setLanguage, theme, setTheme, rename, signOut, deleteAccount, api, errorText, ai } = useApp();
   const { c } = useTheme();
   const { ask, notify } = useOverlay();
   const client = useData();
@@ -25,6 +25,8 @@ export default function SettingsScreen() {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [permission, setPermission] = useState<Permission>('unavailable');
+  // The morning message is a notification whose button asks for a plan: only on a phone, and only with a model behind the server.
+  const morning = ai && permission !== 'unavailable';
 
   const readPermission = useCallback(() => { getPermission().then(setPermission).catch(() => {}); }, []);
   useEffect(() => { readPermission(); const s = AppState.addEventListener('change', (v) => { if (v === 'active') readPermission(); }); return () => s.remove(); }, [readPermission]);
@@ -68,7 +70,8 @@ export default function SettingsScreen() {
             : permission === 'granted' ? <Row icon="bell" title={t('set.notifications')} value={t('set.notificationsOn')} tone="successInk" />
               : <Row icon="bell" title={t('set.notifications')} detail={t('set.notificationsOff')} right={<Button small title={t('set.turnOn')} onPress={() => { void notifications(); }} />} />}
           <Row testID="reminder-time" icon="clock" title={t('set.reminderTime')} detail={t('set.reminderTimeHint')} value={formatTime(settings.defaultReminderTime)} onPress={() => setSheet('time')} />
-          <Row testID="snooze" icon="alarm" title={t('set.snooze')} value={span(settings.snoozeMinutes, 'minute', language)} onPress={() => setSheet('snooze')} last />
+          <Row testID="snooze" icon="alarm" title={t('set.snooze')} value={span(settings.snoozeMinutes, 'minute', language)} onPress={() => setSheet('snooze')} last={!morning} />
+          {morning ? <Row testID="morning" icon="sunrise" title={t('set.morning')} detail={t('set.morningHint')} right={<Switch value={settings.morning !== false} onChange={(on) => client.setSetting('morning', on)} label={t('set.morning')} />} last /> : null}
         </Group>
 
         <Group title={t('tab.tasks')}><Row testID="stages-row" icon="board" title={t('stages.title')} onPress={() => router.push('/stages')} last /></Group>

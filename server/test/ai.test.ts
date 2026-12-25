@@ -13,17 +13,17 @@ import { DEFAULT_CLAUDE_MODEL, readConfig, type AiConfig, type Config } from '..
 import { connectEmbedded, migrate, type Db } from '../src/db.ts';
 
 const SECRET_KEY = 'test-key-THIS-MUST-NEVER-LEAVE-THE-SERVER';
-const ai = (more: Partial<AiConfig> = {}): AiConfig => ({ provider: 'openai', model: 'some-model', key: SECRET_KEY, baseUrl: null, timeout: 2000, perDay: 300, ...more });
+const ai = (more: Partial<AiConfig> = {}): AiConfig => ({ provider: 'openai', model: 'some-model', key: SECRET_KEY, baseUrl: null, timeout: 2000, perDay: 300, vision: true, ...more });
 
 /* ---------- settings ---------- */
 
 test('settings: off unless asked for, and each provider says what it needs', () => {
   assert.equal(readConfig({}).ai, null);
   for (const off of ['', 'none', 'off', ' None ']) assert.equal(readConfig({ AI_PROVIDER: off }).ai, null);
-  assert.deepEqual(readConfig({ AI_PROVIDER: 'anthropic' }).ai, { provider: 'anthropic', model: DEFAULT_CLAUDE_MODEL, key: null, baseUrl: null, timeout: 20_000, perDay: 300 });
+  assert.deepEqual(readConfig({ AI_PROVIDER: 'anthropic' }).ai, { provider: 'anthropic', model: DEFAULT_CLAUDE_MODEL, key: null, baseUrl: null, timeout: 20_000, perDay: 300, vision: true });
   assert.equal(readConfig({ AI_PROVIDER: 'anthropic', AI_MODEL: 'claude-haiku-5-5', AI_API_KEY: 'k' }).ai?.model, 'claude-haiku-5-5');
-  assert.deepEqual(readConfig({ AI_PROVIDER: 'OpenAI', AI_MODEL: 'm', AI_API_KEY: 'k', AI_TIMEOUT_MS: '5000', AI_PER_DAY: '50' }).ai, { provider: 'openai', model: 'm', key: 'k', baseUrl: null, timeout: 5000, perDay: 50 });
-  assert.deepEqual(readConfig({ AI_PROVIDER: 'local', AI_MODEL: 'llama', AI_BASE_URL: 'http://localhost:11434/v1' }).ai, { provider: 'local', model: 'llama', key: null, baseUrl: 'http://localhost:11434/v1', timeout: 20_000, perDay: 300 });
+  assert.deepEqual(readConfig({ AI_PROVIDER: 'OpenAI', AI_MODEL: 'm', AI_API_KEY: 'k', AI_TIMEOUT_MS: '5000', AI_PER_DAY: '50' }).ai, { provider: 'openai', model: 'm', key: 'k', baseUrl: null, timeout: 5000, perDay: 50, vision: true });
+  assert.deepEqual(readConfig({ AI_PROVIDER: 'local', AI_MODEL: 'llama', AI_BASE_URL: 'http://localhost:11434/v1' }).ai, { provider: 'local', model: 'llama', key: null, baseUrl: 'http://localhost:11434/v1', timeout: 20_000, perDay: 300, vision: false });
   assert.throws(() => readConfig({ AI_PROVIDER: 'openai', AI_MODEL: 'm' }), /AI_API_KEY is required/);
   assert.throws(() => readConfig({ AI_PROVIDER: 'openai', AI_API_KEY: 'k' }), /AI_MODEL is required/);
   assert.throws(() => readConfig({ AI_PROVIDER: 'local', AI_MODEL: 'm' }), /AI_BASE_URL is required/);
@@ -81,7 +81,7 @@ test('OpenAI: the request, the answer, and what happens when it fails', async ()
   assert.deepEqual(call!.body.response_format, { type: 'json_object' });
   assert.deepEqual(call!.body.messages.map((m: any) => m.role), ['system', 'user']);
   const sent = JSON.parse(call!.body.messages[1].content);
-  assert.deepEqual(sent, { message: question.text, today: '2026-03-12', weekday: 'Thursday', time: '15:00', language: 'en', named: false, tasks: question.tasks });
+  assert.deepEqual(sent, { message: question.text, today: '2026-03-12', weekday: 'Thursday', time: '15:00', language: 'en', named: false, about: null, tasks: question.tasks });
   // The key travels in the header only, and the real task id not at all.
   assert.ok(!JSON.stringify(call!.body).includes(SECRET_KEY));
   assert.ok(!JSON.stringify(call!.body).includes('real-task-id-123'));
@@ -157,7 +157,7 @@ let codes: string[] = [];
 /** What the stand-in model was asked, and what it answers next. */
 let asked: Parameters<Interpreter['interpret']>[0][] = [];
 let next: (q: Parameters<Interpreter['interpret']>[0]) => unknown[] | Answer | null | Promise<unknown[] | Answer | null> = () => null;
-const model: Interpreter = { interpret: async (q) => { asked.push(q); const a = await next(q); return Array.isArray(a) ? { actions: a } : a; } };
+const model: Interpreter = { vision: true, read: async () => null, interpret: async (q) => { asked.push(q); const a = await next(q); return Array.isArray(a) ? { actions: a } : a; } };
 
 before(async () => {
   db = await connectEmbedded(null);

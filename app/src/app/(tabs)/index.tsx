@@ -4,9 +4,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PLAN_DECLINES, addDays, capital, formatNumber, formatTime, plural, relativeDayLabel, repeatLabel, toDateKey, type Action, type Message, type Notice, type Task } from '@justtell/core';
-import { Composer, LogCard, Results, useSend } from '../../features/chat';
+import { LogCard, Results, useSend } from '../../features/chat';
+import { useReading } from '../../features/read';
 import { SuggestionCard } from '../../features/suggestion-card';
 import { SyncBar } from '../../features/sync-bar';
+import { Tell } from '../../features/tell';
 import { CheckCircle, useTaskActions } from '../../features/task-row';
 import { freshReply, todayOf } from '../../features/today';
 import { useApp, useData, useNow } from '../../state/app';
@@ -34,6 +36,8 @@ export default function TodayScreen() {
   const now = useNow();
   const router = useRouter();
   const { text, setText, busy, send, undo: takeBack } = useSend();
+  // A shared text or a photo is being read for things to do.
+  const reading = useReading();
   const [sent, setSent] = useState('');
   // A friendlier line for something a suggestion did ("I'll ask again tomorrow"). `id`: the reply it stands in for; without one it stays for a minute.
   const [note, setNote] = useState<{ id: string | null; text: string; at: number } | null>(null);
@@ -49,7 +53,7 @@ export default function TodayScreen() {
   const question = reply?.replyTo ? messages.find((m) => m.id === reply.replyTo)?.text || '' : '';
   const offline = client.status().online === false;
   const basic = !ai || offline;
-  const fresh = tasks.length === 0 && !reply && !busy;
+  const fresh = tasks.length === 0 && !reply && !busy && !reading;
   // What the assistant suggests waits here for a yes.
   const waiting = client.offer();
   const offer = waiting && !(hold && waiting.unasked) ? waiting : null;
@@ -62,7 +66,7 @@ export default function TodayScreen() {
   // and never in the middle of a conversation.
   const last = messages.at(-1);
   const quiet = !text && (!last || Math.max(now.getTime(), Date.now()) - Date.parse(last.createdAt) > PLAN_QUIET_MS);
-  const wantsPlan = ai && !offline && !busy && quiet && client.planDue(now);
+  const wantsPlan = ai && !offline && !busy && !reading && quiet && client.planDue(now);
   useEffect(() => {
     if (!wantsPlan || Date.now() - planTried < PLAN_RETRY_MS) return;
     planTried = Date.now();
@@ -96,12 +100,13 @@ export default function TodayScreen() {
   const act = (actions: Action[], say?: string) => { const done = client.act(actions); setNote(done && say ? { id: done.id, text: say, at: Date.now() } : null); };
 
   const aside = note && (note.id ? note.id === reply?.id : Math.max(now.getTime(), Date.now()) - note.at < NOTE_MS) ? note : null;
-  const said = busy ? sent : lead || (aside && !aside.id) ? '' : question;
+  const said = busy ? sent : reading || lead || (aside && !aside.id) ? '' : question;
   const youSaid = said ? t('today.youSaid', { text: said }) : '';
   // What an answer found or changed is shown as cards only where the lists below don't show it already.
   const listed = new Set([...day.open, ...day.done, ...day.earlier.slice(0, SHOWN), ...day.noDay.slice(0, SHOWN)].map((x) => x.id));
   const count = day.open.length;
   const headline = busy ? t('chat.thinking')
+    : reading ? t('read.reading')
     : lead ? lead
     : aside ? aside.text
     : reply ? reply.text
@@ -114,7 +119,7 @@ export default function TodayScreen() {
   // Short notices ("Task completed") appear above the message box, and above the bar with Undo when it is there.
   const { lift } = useOverlay();
   const bar = Boolean(undo);
-  const spoken = Boolean(busy || reply || lead || aside);
+  const spoken = Boolean(busy || reading || reply || lead || aside);
   useFocusEffect(useCallback(() => { lift(bar ? 118 : 68); return () => lift(0); }, [lift, bar]));
 
   const buttons = (ink: 'onHero' | 'text2') => (
@@ -132,7 +137,7 @@ export default function TodayScreen() {
       <ScrollView testID="today" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" onScroll={touch} scrollEventThrottle={200} contentContainerStyle={{ paddingTop: 14, paddingBottom: 12, gap: 14 }}>
         <SyncBar />
         <Center style={{ paddingHorizontal: 16, gap: 14 }}>
-          {offer && !busy ? <SuggestionCard key={offer.id} offer={offer} tasks={tasks} now={now} title={lead || own ? '' : offer.say} onYes={accept} onNo={refuse} /> : null}
+          {offer && !busy && !reading ? <SuggestionCard key={offer.id} offer={offer} tasks={tasks} now={now} title={lead || own ? '' : offer.say} onYes={accept} onNo={refuse} /> : null}
           {/* One thing at a time: while a suggestion waits, the smaller ones do too. */}
           {offer ? null : client.notices(now).map((n) => <Offer key={n.key} notice={n} now={now} act={act} decline={() => client.decline(n.key)} />)}
           {reply && !busy ? <Answer reply={reply} now={now} tasks={tasks} listed={listed} /> : null}
@@ -157,7 +162,7 @@ export default function TodayScreen() {
         </Center>
       </ScrollView>
       {undo ? <UndoBar reply={undo} onUndo={() => { setSent(t('undo')); setNote(null); void takeBack(); }} /> : null}
-      <Composer value={text} onChange={(v) => { touch(); setText(v); }} onSend={() => submit(text)} busy={busy} />
+      <Tell value={text} onChange={(v) => { touch(); setText(v); }} onSend={submit} busy={busy} />
     </KeyboardAvoidingView>
   );
 }

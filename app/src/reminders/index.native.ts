@@ -1,14 +1,20 @@
 /** Keeps the phone's waiting notifications in step with the tasks. */
 import * as Notifications from 'expo-notifications';
 import { AppState, Platform } from 'react-native';
-import { translate, type Client } from '@justtell/core';
+import { todayKey, translate, type Client } from '@justtell/core';
 import { kv } from '../state/kv';
-import { planReminders, type Snooze } from './plan';
+import { planMorning, planReminders, wishOf, type Snooze } from './plan';
 
 export type Permission = 'granted' | 'denied' | 'ask' | 'unavailable';
-export interface ReminderOptions { client: Client; language: () => string; open: (taskId: string) => void }
+export interface ReminderOptions {
+  client: Client; language: () => string; open: (taskId: string) => void;
+  /** The server has a model: only then is there a morning message, since its button asks for a plan. */
+  ai: () => boolean;
+  /** Shows the first screen, where an answer appears. */
+  home: () => void;
+}
 
-const NORMAL = 'reminders'; const ALARM = 'alarms'; const CATEGORY = 'task';
+const NORMAL = 'reminders'; const ALARM = 'alarms'; const MORNING = 'morning'; const CATEGORY = 'task'; const MORNING_CATEGORY = 'morning';
 
 Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }) });
 
@@ -27,15 +33,20 @@ async function setUp(language: string) {
       name: t('notify.alarmChannel'), importance: Notifications.AndroidImportance.MAX, sound: 'alarm.wav', enableVibrate: true, vibrationPattern: [0, 600, 400, 600, 400, 600],
       audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION },
     });
+    await Notifications.setNotificationChannelAsync(MORNING, { name: t('notify.morningChannel'), importance: Notifications.AndroidImportance.DEFAULT });
   }
+  // An answer can be typed right on the notification, also on the lock screen: it is told to the assistant.
+  const tell = { identifier: 'tell', buttonTitle: t('notify.tell'), textInput: { submitButtonTitle: t('notify.tellSend'), placeholder: t('notify.tellHint') }, options: { opensAppToForeground: true } };
   // These open the app: a button that doesn't is ignored by the system once the app has been closed.
   await Notifications.setNotificationCategoryAsync(CATEGORY, [
     { identifier: 'done', buttonTitle: t('notify.done'), options: { opensAppToForeground: true } },
     { identifier: 'snooze', buttonTitle: t('notify.snooze'), options: { opensAppToForeground: true } },
+    tell,
   ]);
+  await Notifications.setNotificationCategoryAsync(MORNING_CATEGORY, [{ identifier: 'plan', buttonTitle: t('ex.plan'), options: { opensAppToForeground: true } }, tell]);
 }
 
-export function startReminders({ client, language, open }: ReminderOptions): () => void {
+export function startReminders({ client, language, open, ai, home }: ReminderOptions): () => void {
   let stopped = false; let timer: ReturnType<typeof setTimeout> | undefined; let ready = ''; let asked = false; let running = Promise.resolve();
 
   async function update() {
@@ -43,7 +54,9 @@ export function startReminders({ client, language, open }: ReminderOptions): () 
     const lang = language();
     if (ready !== lang) { await setUp(lang); ready = lang; }
     const tasks = client.tasks.getTasks();
-    const plan = planReminders(tasks, { now: Date.now(), language: lang, snoozes: readSnoozes() });
+    const now = Date.now();
+    const morning = ai() ? planMorning(client.morning(new Date(now)), { now, language: lang }) : null;
+    const plan = [...planReminders(tasks, { now, language: lang, snoozes: readSnoozes() }), ...(morning ? [morning] : [])];
     let permission = await getPermission();
     // Ask at the moment it makes sense: when there is something to remind about.
     if (permission === 'ask' && plan.length && !asked && AppState.currentState === 'active') { asked = true; permission = await askPermission(); }
@@ -58,37 +71,45 @@ export function startReminders({ client, language, open }: ReminderOptions): () 
       for (const p of wanted.values()) {
         await Notifications.scheduleNotificationAsync({
           identifier: p.id,
-          content: { title: p.title, body: p.body, data: { taskId: p.taskId }, categoryIdentifier: CATEGORY, sound: p.alarm ? 'alarm.wav' : 'default', ...(Platform.OS === 'ios' ? { interruptionLevel: 'active' as const } : {}) },
-          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: p.at, channelId: p.alarm ? ALARM : NORMAL },
+          content: p.morning
+            ? { title: p.title, body: p.body, data: { morning: p.morning }, categoryIdentifier: MORNING_CATEGORY, sound: 'default' }
+            : { title: p.title, body: p.body, data: { taskId: p.taskId }, categoryIdentifier: CATEGORY, sound: p.alarm ? 'alarm.wav' : 'default', ...(Platform.OS === 'ios' ? { interruptionLevel: 'active' as const } : {}) },
+          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: p.at, channelId: p.morning ? MORNING : p.alarm ? ALARM : NORMAL },
         });
       }
     }
     // A task finished here or on another phone doesn't need its old notifications any more.
     const open = new Set(tasks.filter((t) => t.status === 'pending').map((t) => t.id));
     for (const shown of await Notifications.getPresentedNotificationsAsync()) {
-      const { taskId } = (shown.request.content.data || {}) as { taskId?: string };
-      if (taskId && !open.has(taskId)) await Notifications.dismissNotificationAsync(shown.request.identifier);
+      const { taskId, morning: day } = (shown.request.content.data || {}) as { taskId?: string; morning?: string };
+      // Yesterday's morning message says nothing about today.
+      if ((taskId && !open.has(taskId)) || (day && day !== todayKey(new Date(now)))) await Notifications.dismissNotificationAsync(shown.request.identifier);
     }
   }
   const soon = (ms = 800) => { clearTimeout(timer); timer = setTimeout(() => { running = running.then(update).catch((e) => console.warn('Updating reminders failed', e)); }, ms); };
 
   const handled = new Set<string>();
   function respond(response: Notifications.NotificationResponse | null) {
-    const taskId = response?.notification.request.content.data?.taskId as string | undefined;
-    if (!response || !taskId) return;
+    const { taskId, morning } = (response?.notification.request.content.data || {}) as { taskId?: string; morning?: string };
+    if (!response || (!taskId && !morning)) return;
     const key = `${response.notification.request.identifier}|${response.actionIdentifier}`;
     if (handled.has(key)) return;
     handled.add(key);
     Notifications.clearLastNotificationResponse();
     void Notifications.dismissNotificationAsync(response.notification.request.identifier);
-    const task = client.tasks.getTask(taskId);
-    if (!task || task.status !== 'pending') return;
-    if (response.actionIdentifier === 'done') client.tasks.completeTask(taskId);
-    else if (response.actionIdentifier === 'snooze') {
+    const wish = wishOf({ action: response.actionIdentifier, text: response.userText, taskId, morning }, { pending: client.tasks.getTask(taskId || '')?.status === 'pending', planWords: translate(language(), 'ex.plan') });
+    if (!wish) return;
+    if (wish.do === 'home') home();
+    else if (wish.do === 'say') {
+      // The answer shows on the first screen, like any other message, with its Undo.
+      home();
+      void client.sendMessage(wish.text, wish.about ? { about: wish.about } : {}).catch((e) => console.warn('Answering a notification failed', e instanceof Error ? e.message : ''));
+    } else if (wish.do === 'done') client.tasks.completeTask(wish.taskId);
+    else if (wish.do === 'snooze') {
       const at = Date.now() + client.settings().snoozeMinutes * 60_000;
-      kv.set('snoozes', JSON.stringify([...readSnoozes().filter((s) => s.taskId !== taskId), { taskId, at }]));
+      kv.set('snoozes', JSON.stringify([...readSnoozes().filter((s) => s.taskId !== wish.taskId), { taskId: wish.taskId, at }]));
       soon(0);
-    } else open(taskId);
+    } else open(wish.taskId);
   }
 
   const off = client.onChange(() => soon());

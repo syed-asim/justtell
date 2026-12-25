@@ -16,7 +16,7 @@ const EDITABLE_FIELDS = ['title', 'description', 'dueDate', 'dueTime', 'priority
 /** How often an unanswered reminder alerts again (minutes; 0 = once). */
 const ALERT_REPEATS = [0, 1, 2, 5, 10, 15, 30, 60];
 const MAX_REMINDER_OFFSET = 43200; // 30 days, in minutes
-const MAX_SAID = 300;
+export const MAX_SAID = 300;
 export const MAX_DRAFT = 1000;
 /** A message written for the person to send: plain text, a few short paragraphs at most. */
 export const cleanDraft = (v) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_DRAFT).trim() : '') || null;

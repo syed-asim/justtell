@@ -7,7 +7,7 @@
  * answered with "Not now" is never made again (settings.declined).
  */
 import { addDays, dayDiff, parseDateKey, toDateKey } from './dates.js';
-import { planScope } from './actions.js';
+import { hasFixedTime, planScope } from './actions.js';
 import { normalize } from './normalize.js';
 import { normPattern } from './multilang.js';
 
@@ -87,6 +87,34 @@ export function notices(tasks, settings = {}, now = new Date()) {
   }
   if (best) { delete best.last; out.push(best); }
   return out;
+}
+
+/** When the morning message comes, unless reminders for the day start earlier than that. */
+const MORNING = 8 * 60;
+const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+/**
+ * The next morning message, for the phone to keep ready as a notification, or null. It comes
+ * on a day that is full enough for a plan to help (the same measure as `planDue`), once,
+ * before that day's reminders, and not at all once it was switched off or a plan was turned
+ * down twice in a row. Worked out from the tasks as they are now, so it is planned again
+ * whenever they change.
+ *
+ * @returns {{ at: Date, day: string, n: number, first: object | null } | null} `n` things are due that day; `first` is the earliest one with a fixed time.
+ */
+export function morningMessage(tasks, settings = {}, now = new Date()) {
+  const { day: asked = null, no = 0 } = settings.plan || {};
+  if (settings.morning === false || no >= PLAN_DECLINES) return null;
+  const reminders = /^\d\d:\d\d$/.test(settings.defaultReminderTime || '') ? minutesOf(settings.defaultReminderTime) : 9 * 60;
+  const minutes = Math.max(5 * 60, Math.min(MORNING, reminders - 30));
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), Math.floor(minutes / 60), minutes % 60);
+  if (at <= now) at.setDate(at.getDate() + 1);
+  const day = toDateKey(at);
+  if (asked === day) return null;
+  const { due, free } = planScope(tasks, at);
+  if (due.length < 3 || free.length < 2) return null;
+  const first = due.filter((t) => t.dueDate === day && hasFixedTime(t)).sort((a, b) => (a.dueTime < b.dueTime ? -1 : 1))[0] || null;
+  return { at, day, n: due.length, first };
 }
 
 /** How often in a row "Not now" ends the morning plan for good (asking for one still works). */

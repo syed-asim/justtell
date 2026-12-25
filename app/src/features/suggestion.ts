@@ -1,4 +1,4 @@
-/** A suggestion that waits for a yes (a plan for the day, clearing a sick day), as the lines a person reads. */
+/** A suggestion that waits for a yes (a plan for the day, clearing a sick day, tasks found in a text or a photo), as the lines a person reads. */
 import { formatDueLabel, formatTime, hasFixedTime, relativeDayLabel, repeatLabel, todayKey, translate, type Offer, type Task } from '@justtell/core';
 
 export interface Line {
@@ -11,8 +11,12 @@ export interface Line {
   to: string;
   /** The assistant chose this itself: shown dotted. */
   guessed: boolean;
-  /** The text of a message written for the person to send. */
+  /** The text of a message written for the person to send, or the words a found task came from. */
   more: string;
+  /** `more` is words from the shared text or photo. */
+  quote: boolean;
+  /** The words could not be read for certain: asked as a question, and left out until the person says yes. */
+  unsure: boolean;
   danger: boolean;
   /** For putting a plan in the order of the day. */
   at: string;
@@ -31,7 +35,7 @@ export function linesOf(offer: Offer, tasks: Task[], now: Date, language: string
   offer.actions.forEach((a, index) => {
     const task = 'id' in a ? byId.get(a.id) : null;
     if ('id' in a && (!task || (offer.kind !== 'changes' && task.status !== 'pending'))) return;
-    const line = (icon: Line['icon'], to: string, more: Partial<Line> = {}): Line => ({ key: `a${index}`, index, icon, title: task?.title || '', to, guessed: false, more: '', danger: false, at: '', ...more });
+    const line = (icon: Line['icon'], to: string, more: Partial<Line> = {}): Line => ({ key: `a${index}`, index, icon, title: task?.title || '', to, guessed: false, more: '', quote: false, unsure: false, danger: false, at: '', ...more });
     switch (a.do) {
       case 'move': {
         const date = a.date === undefined ? task!.dueDate : a.date;
@@ -41,7 +45,12 @@ export function linesOf(offer: Offer, tasks: Task[], now: Date, language: string
         break;
       }
       case 'draft': lines.push(line('message', t('offer.message'), { more: a.text })); break;
-      case 'add': lines.push(line('plus', a.draft ? t('offer.message') : a.date ? formatDueLabel({ dueDate: a.date, dueTime: a.time ?? null }, now) : a.repeat ? repeatLabel(a.repeat, language) : '', { title: a.title, more: a.draft || '' })); break;
+      case 'add': {
+        const to = a.draft ? t('offer.message') : a.date ? formatDueLabel({ dueDate: a.date, dueTime: a.time ?? null }, now) : a.repeat ? repeatLabel(a.repeat, language) : '';
+        const said = offer.kind === 'found' ? a.said || '' : '';
+        lines.push(line('plus', to, { title: a.title, more: a.draft || said, quote: Boolean(said), guessed: Boolean(to && a.guessed?.length), unsure: Boolean(a.unsure) }));
+        break;
+      }
       case 'done': lines.push(line('check', t('log.COMPLETED'))); break;
       case 'reopen': lines.push(line('undo', t('log.REOPENED'))); break;
       case 'delete': lines.push(line('trash', t('delete'), { danger: true })); break;
@@ -53,7 +62,7 @@ export function linesOf(offer: Offer, tasks: Task[], now: Date, language: string
   if (offer.kind !== 'plan') return lines;
   const planned = new Set(offer.actions.map((a) => ('id' in a ? a.id : '')));
   const fixed = tasks.filter((x) => x.status === 'pending' && x.dueDate === today && hasFixedTime(x) && !planned.has(x.id))
-    .map((x): Line => ({ key: x.id, index: null, icon: 'clock', title: x.title, to: formatTime(x.dueTime!), guessed: false, more: '', danger: false, at: x.dueTime! }));
+    .map((x): Line => ({ key: x.id, index: null, icon: 'clock', title: x.title, to: formatTime(x.dueTime!), guessed: false, more: '', quote: false, unsure: false, danger: false, at: x.dueTime! }));
   return [...lines, ...fixed].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 

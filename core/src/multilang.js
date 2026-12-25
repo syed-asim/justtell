@@ -280,7 +280,7 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
       const before = s;
       for (const re of p.lead) for (const r of [p.leadRaw, re]) { const tape = r && new Tape(s); if (tape && tape.take(r)) s = tape.rest(); }
       for (const re of p.tail) { const tape = new Tape(s); if (tape.take(re)) s = tape.rest(); }
-      s = s.replace(/^[\s,.:;!?¿¡؟？،。、，।-]+|[\s,.:;!?¿¡؟？،。、，।-]+$/gu, '').trim();
+      s = s.replace(/^[\s,.:;!?¿¡؟？،。、，।۔-]+|[\s,.:;!?¿¡؟？،。、，।۔-]+$/gu, '').trim();
       if (s === before) break;
     }
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
@@ -566,7 +566,7 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
     const now = new Date();
     const text = String(input).replace(/\s+/g, ' ').trim();
     if (!text) return reply(t('askWhat'));
-    const norm = normalize(text).replace(/[\s.!?]+$/u, '').trim();
+    const norm = normalize(text).replace(/^[\s¡¿]+|[\s.!?]+$/gu, '').trim();
     const asks = /[?？؟]\s*$/u.test(text);
 
     if (pending) {
