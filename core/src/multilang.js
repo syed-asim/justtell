@@ -15,6 +15,7 @@ import { DONE_STAGE } from './tasks.js';
 import { Tape, asTyped, normalize } from './normalize.js';
 import { formatNumber, offsetLabel, repeatLabel, translate } from './i18n/index.js';
 import { PACKS } from './packs/index.js';
+import { TALK, twinOf } from './sense.js';
 
 const WORD = '[\\p{L}\\p{M}\\p{N}]';
 const PART_TIMES = { morning: '09:00', noon: '12:00', afternoon: '15:00', evening: '18:00', night: '20:00' };
@@ -103,6 +104,18 @@ function compile(code) {
   };
   compiled.set(code, p);
   return p;
+}
+
+const talks = new Map();
+/** A message made only of "thanks", "ok", "hmm", "not sure": { all, thanks } to test a normalised message with. */
+function smallTalk(code, p) {
+  if (!talks.has(code)) {
+    const { say } = p.pack;
+    const one = (source) => p.build(`(?:${source})`).source;
+    const all = [say.thanks, say.yes, say.no, TALK[code]].filter(Boolean).map(one).join('|');
+    talks.set(code, { all: new RegExp(`^(?:(?:${all})[\\s,.!…]*)+$`, 'u'), thanks: new RegExp(one(say.thanks), 'u') });
+  }
+  return talks.get(code);
 }
 
 /* ---------- Dates, times, repeats ---------- */
@@ -243,6 +256,7 @@ function readRepeat(tape, p, now) {
 
 export function createMultilang(T, code, { getSettings, replyLang = code }) {
   const p = compile(code);
+  const talk = smallTalk(code, p);
   const {
     getTasks, getTask, createTask, updateTask, deleteTask, completeTask, reopenTask, stopRepeating,
     queryTasks, getStages, setTaskStage, getCategories, cleanCategory,
@@ -305,7 +319,7 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
   function withTarget(phrase, prefer, action, payload = {}) {
     if (probing) return probed({ action, payload, prefer, phrase, count: targets(phrase, prefer).length });
     const list = targets(phrase, prefer);
-    if (!list.length) return reply(phrase && !isPronoun(phrase) ? t('notFound', { title: phrase }) : t('whichTask'));
+    if (!list.length) return reply(phrase && !isPronoun(phrase) ? t('notFound', { title: phrase }) : t('whichTask'), { unclear: true });
     if (list.length === 1) return perform(action, list[0], payload);
     return choose(list, action, payload);
   }
@@ -425,7 +439,7 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
     task.dueTime = when.time;
     if (offset !== undefined && (task.dueDate || task.repeat) && task.reminderEnabled !== false) { task.reminderEnabled = true; task.reminderOffset = offset; }
     task.title = cleanTitle(tape.rest());
-    return { task, dated: Boolean(when.date || rep.repeat), lead: p.need.some((re) => re.test(normalize(chunk))) };
+    return { task, dated: Boolean(when.date || rep.repeat), lead: p.need.some((re) => re.test(normalize(chunk))), guessedDay: Boolean(when.dateFromTime && when.date && !rep.repeat && !rep.dueDate), text: chunk };
   }
 
   /** "Call Ana tomorrow, pay rent on Friday" is two tasks; "milk, eggs and bread" is one. */
@@ -443,26 +457,40 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
         if (!prev || separate) out.push({ text: part, info: own });
         else { prev.text = `${prev.text}${parts[i - 1]}${part}`; prev.info = { ...readTask(prev.text, now) }; }
       }
-      return out.map((x) => x.info.task);
+      return out.map((x) => ({ ...x.info.task, said: x.text.trim(), guessed: x.info.guessedDay ? ['date'] : [] }));
     });
   }
 
   function create(text, now) {
     if (probing) return probed({ create: true });
-    const created = [];
+    const created = []; const already = []; const filled = [];
     for (const { ...fields } of splitRequests(text, now)) {
       if (!fields.title || !/\p{L}/u.test(fields.title)) continue;
       for (const k of Object.keys(fields)) if (fields[k] === undefined) delete fields[k];
+      // Already on the list: nothing is added twice. A day or time it didn't have yet is filled in.
+      const twin = twinOf(getTasks(), wordsOf, fields);
+      if (twin?.fill) { filled.push(updateTask(twin.task.id, { ...twin.fill, reminderEnabled: true }).after); continue; }
+      if (twin) { already.push(twin.task); continue; }
       created.push(createTask(fields, 'chat'));
     }
-    if (!created.length) return reply(t('notUnderstood'));
-    lastTaskId = created[created.length - 1].id;
-    const actionLog = created.map((x) => log('ADDED', x, [formatDueLabel(x), x.repeat ? repeatLabel(x.repeat, replyLang) : '', x.priority !== 'medium' ? translate(replyLang, `priority.${x.priority}`) : '', x.category || ''].filter(Boolean).join(' · ')));
-    if (created.length > 1) return reply(t('addedMany', { n: created.length }), { actionLog });
-    const [x] = created;
-    const lines = [x.dueDate ? t('addedWhen', { title: x.title, when: formatDueLabel(x) }) : t('added', { title: x.title })];
-    if (x.repeat) lines.push(t('repeats', { detail: repeatLabel(x.repeat, replyLang) }));
-    if (x.reminderOffset) lines.push(t('reminderSet', { when: offsetLabel(x.reminderOffset, replyLang) }));
+    const last = created.at(-1) || filled.at(-1) || already.at(-1);
+    if (!last) return reply(t('notUnderstood'), { unclear: true });
+    lastTaskId = last.id;
+    const actionLog = [
+      ...created.map((x) => log('ADDED', x, [formatDueLabel(x), x.repeat ? repeatLabel(x.repeat, replyLang) : '', x.priority !== 'medium' ? translate(replyLang, `priority.${x.priority}`) : '', x.category || ''].filter(Boolean).join(' · '))),
+      ...filled.map((x) => log('UPDATED', x, formatDueLabel(x))),
+    ];
+    const lines = [];
+    if (created.length > 1) lines.push(t('addedMany', { n: created.length }));
+    else if (created.length) {
+      const [x] = created;
+      lines.push(x.dueDate ? t('addedWhen', { title: x.title, when: formatDueLabel(x) }) : t('added', { title: x.title }));
+      if (x.guessed.includes('date')) lines.push(t('guessedDay'));
+      if (x.repeat) lines.push(t('repeats', { detail: repeatLabel(x.repeat, replyLang) }));
+      if (x.reminderOffset) lines.push(t('reminderSet', { when: offsetLabel(x.reminderOffset, replyLang) }));
+    }
+    for (const x of filled) lines.push(t('alreadyNow', { title: x.title, when: formatDueLabel(x) }));
+    for (const x of already) lines.push(x.dueDate ? t('alreadyWhen', { title: x.title, when: formatDueLabel(x) }) : t('already', { title: x.title }));
     return reply(joined(lines), { actionLog });
   }
 
@@ -489,7 +517,7 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
           if (found.length === 1) lastTaskId = found[0].id;
           return reply(found.length === 1 ? t('statusIs', { title: found[0].title, stage: getStages().find((s) => s.id === found[0].stage)?.name || '' }) : t('found'), { queries: [{ filter: 'match', label: '', total: found.length, tasks: found }] });
         }
-        return reply(t('notUnderstood'));
+        return reply(t('notUnderstood'), { unclear: true });
       }
     }
     const result = queryTasks(filter, options, now);
@@ -549,6 +577,8 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
     if (p.say.hello.test(norm)) return reply(t('hello'));
     if (p.say.help.test(norm)) return reply(t('help'));
     if (p.say.thanks.test(norm) || p.say.yes.test(norm) || p.say.no.test(norm)) return reply(t('anytime'));
+    // "Hmm, not sure", "ok, thanks": talk, not a task.
+    if (talk.all.test(norm)) return reply(t(talk.thanks.test(norm) ? 'anytime' : 'nothingAdded'));
     if (isAction(text)) { const done = command(text, norm, now, { changesOnly: true }); if (done) return done; } else {
       const isQuestion = asks || p.question.some((re) => re.test(norm));
       if (!isQuestion) { const done = command(text, norm, now); if (done) return done; } else return question(text, norm, now);
@@ -570,6 +600,8 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
     },
     answer: (s) => (pending ? answerPending(s, normalize(s).replace(/[\s.!?]+$/u, '').trim(), new Date()) : null),
     readDate: (s) => readWhen(new Tape(s), code),
+    /** A text that is nothing but a day or a time; otherwise null. */
+    onlyWhen: (s) => { const tape = new Tape(s); const w = readWhen(tape, code); return (w.date || w.time) && !/[\p{L}\p{N}]/u.test(cleanTitle(tape.rest())) ? w : null; },
     isAdd: (s) => isAction(s) || p.need.some((re) => re.test(normalize(s))),
     act: perform, choose, wordsOf, similar, isPronoun, title: cleanTitle,
     hasDate: (s) => { const w = readWhen(new Tape(s), code); return Boolean(w.date || w.time); },

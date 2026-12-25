@@ -9,6 +9,8 @@ import { createReplica } from './replica.js';
 import { generateId } from './ids.js';
 import { keyOf } from './records.js';
 import { MAX_MESSAGE, runMessage, undoableReply, userMessage } from './message.js';
+import { notices } from './notice.js';
+import { checkActions } from './actions.js';
 
 const BATCH = 200;
 const RETRY = [5_000, 15_000, 60_000, 300_000];
@@ -138,6 +140,18 @@ export function createClient({
     });
   }
 
+  /**
+   * Carries out a suggestion the person accepted (a list from actions.js). Done on the phone,
+   * so it works without a connection; it shows up in "What I did" and can be undone like a message.
+   */
+  function act(actions) {
+    // A suggestion about a task that is gone by now does nothing at all.
+    try { checkActions(actions, engine.getTasks().map((t) => t.id)); } catch { return null; }
+    const result = silently(() => runMessage({ replica, id: generateId(), actions, quiet: true, context: meta.context, locale: locale() }));
+    commit(result.ops, { context: result.context });
+    return result.reply;
+  }
+
   async function init(userId) {
     const saved = await storage.load();
     if (saved.meta.userId && saved.meta.userId !== userId) { await storage.wipe(); saved.records = []; saved.ops = []; saved.meta = {}; }
@@ -153,6 +167,11 @@ export function createClient({
     settings: () => replica.settings(),
     setSetting: (key, value) => { silently(() => commit([replica.put('settings', 'main', { [key]: value })])); },
     messages: () => replica.messages(),
+    act,
+    /** What to offer now, from the person's own tasks: see notice.js. */
+    notices: (at = new Date(clock())) => notices(engine.getTasks(), replica.settings(), at),
+    /** "Not now": that suggestion is never made again. */
+    decline: (key) => { const list = replica.settings().declined || []; if (!list.includes(key)) silently(() => commit([replica.put('settings', 'main', { declined: [...list, String(key).slice(0, 120)].slice(-200) })])); },
     undoable: () => undoableReply(meta.context),
     clearChat: () => {
       const last = replica.messages().at(-1)?.createdAt || '';

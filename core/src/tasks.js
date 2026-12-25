@@ -16,6 +16,9 @@ const EDITABLE_FIELDS = ['title', 'description', 'dueDate', 'dueTime', 'priority
 /** How often an unanswered reminder alerts again (minutes; 0 = once). */
 const ALERT_REPEATS = [0, 1, 2, 5, 10, 15, 30, 60];
 const MAX_REMINDER_OFFSET = 43200; // 30 days, in minutes
+const MAX_SAID = 300;
+/** Parts of a task the assistant can fill in by itself. Shown as a guess until the person sets them. */
+const GUESSABLE = ['date', 'time'];
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
 
 class TaskError extends Error {
@@ -294,6 +297,8 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       if (!Number.isFinite(n) || n < 0 || n > 240) errors.push('Repeat the alert every 1 to 60 minutes.');
       else out.alertRepeat = n === 0 ? 0 : ALERT_REPEATS.slice(1).reduce((best, v) => (Math.abs(v - n) < Math.abs(best - n) ? v : best), 1);
     }
+    if (has(input, 'said')) out.said = typeof input.said === 'string' && input.said.trim() ? input.said.replace(/\s+/g, ' ').trim().slice(0, MAX_SAID) : null;
+    if (has(input, 'guessed')) out.guessed = [...new Set((Array.isArray(input.guessed) ? input.guessed : []).filter((g) => GUESSABLE.includes(g)))];
     if (has(input, 'tags')) {
       const list = Array.isArray(input.tags) ? input.tags : [];
       out.tags = [...new Set(list.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, 30)).filter(Boolean))].slice(0, 10);
@@ -373,6 +378,8 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       repeat: null,
       alarmSound: value.alarmSound ?? false,
       alertRepeat: value.alertRepeat ?? 0,
+      said: value.said ?? null,
+      guessed: value.guessed ?? [],
     };
     // A repeat rule keeps its start date and count; it needs a due date to follow.
     if (raw.repeat && task.dueDate) task.repeat = recurrence.normalizeRepeat(raw.repeat, task.dueDate).value;
@@ -415,7 +422,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
   /** The live arrays (not copies). Tasks are replaced, never mutated, so identity shows what changed. */
   const raw = () => ({ tasks, stages });
 
-  const copyTask = (t) => ({ ...t, tags: [...t.tags], repeat: t.repeat ? { ...t.repeat, ...(t.repeat.days ? { days: [...t.repeat.days] } : {}) } : null });
+  const copyTask = (t) => ({ ...t, tags: [...t.tags], guessed: [...(t.guessed || [])], repeat: t.repeat ? { ...t.repeat, ...(t.repeat.days ? { days: [...t.repeat.days] } : {}) } : null });
   const getTasks = () => tasks.map(copyTask);
   function getTask(id) {
     if (typeof id !== 'string') return null;
@@ -470,6 +477,8 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       repeat: value.repeat ?? null,
       alarmSound: value.alarmSound ?? false,
       alertRepeat: value.alertRepeat ?? 0,
+      said: value.said ?? null,
+      guessed: (value.guessed ?? []).filter((g) => (g === 'date' ? dueDate : dueTime)),
     };
     while (tasks.some((t) => t.id === task.id)) task.id = newId();
     if (task.repeat) {
@@ -501,6 +510,9 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
     if (next.dueDate === null) next.dueTime = null;
     if (next.dueTime && !next.dueDate) next.dueDate = todayKey();
     next.updatedAt = new Date().toISOString();
+    // A part that was set again is no longer a guess.
+    if (!('guessed' in value)) next.guessed = (before.guessed || []).filter((g) => (g === 'date' ? next.dueDate === before.dueDate : next.dueTime === before.dueTime));
+    next.guessed = next.guessed.filter((g) => (g === 'date' ? next.dueDate : next.dueTime));
     if (value.stage && value.stage !== before.stage) applyStage(next, value.stage, next.updatedAt);
     if (next.reminderOffset === undefined) next.reminderOffset = null;
     // A new rule or a moved date re-anchors the rule (keeping how many times it was done).

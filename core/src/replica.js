@@ -10,7 +10,7 @@ import { generateId } from './ids.js';
 import { canonical, isDeleted, keyOf, lastChange, mergeOp, recordToTask, taskToData } from './records.js';
 import { stageNames } from './i18n/index.js';
 
-export const DEFAULT_SETTINGS = Object.freeze({ language: null, defaultReminderTime: '09:00', snoozeMinutes: 10, stageOrder: null, chatClearedAt: null });
+export const DEFAULT_SETTINGS = Object.freeze({ language: null, defaultReminderTime: '09:00', snoozeMinutes: 10, stageOrder: null, chatClearedAt: null, declined: [] });
 const UNDO_WINDOW = 24 * 3_600_000;
 
 export function createReplica({ now = Date.now, language = 'en' } = {}) {

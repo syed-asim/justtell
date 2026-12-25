@@ -5,6 +5,10 @@ export interface Task {
   id: string; title: string; description: string; dueDate: string | null; dueTime: string | null; priority: Priority; status: 'pending' | 'completed'; stage: string;
   createdAt: string; updatedAt: string; completedAt: string | null; reminderEnabled: boolean; reminderOffset: number | 'custom' | null; reminderAt: string | null;
   category: string | null; tags: string[]; source: string; repeat: Repeat | null; alarmSound: boolean; alertRepeat: number;
+  /** The words this task came from, when it was added by a message. */
+  said: string | null;
+  /** The parts the assistant chose itself, because the message did not say them. */
+  guessed: ('date' | 'time')[];
 }
 export type TaskInput = Partial<Omit<Task, 'id' | 'repeat' | 'createdAt' | 'updatedAt'>> & { repeat?: Partial<Repeat> | null };
 export interface CompletedTask extends Task { repeated?: boolean; seriesId?: string; nextDueDate?: string; seriesEnded?: boolean }
@@ -36,14 +40,14 @@ export interface Op { id: string; kind: RecordKind; rid: string; at: number; set
 export interface ActionLog { type: 'ADDED' | 'UPDATED' | 'COMPLETED' | 'REOPENED' | 'DELETED' | 'RESTORED'; taskId: string; title: string; detail: string }
 export interface QueryResult { filter: string; label: string; total: number; ids: string[] }
 export interface Message { id: string; role: 'user' | 'assistant'; text: string; lang: Language; createdAt: string; replyTo: string | null; log: ActionLog[]; queries: QueryResult[] }
-export interface Settings { language: Language | null; defaultReminderTime: string; snoozeMinutes: number; stageOrder: string[] | null; chatClearedAt: string | null }
+export interface Settings { language: Language | null; defaultReminderTime: string; snoozeMinutes: number; stageOrder: string[] | null; chatClearedAt: string | null; /** Suggestions answered with "Not now": never made again. */ declined: string[] }
 export type Context = unknown;
 
 export interface SyncAnswer { rev: number; records: DataRecord[]; serverTime: number; rejected: string[]; more: boolean }
 export interface MessageAnswer extends SyncAnswer { reply: Message; context: Context }
 export interface User { id: string; name: string | null; email: string | null; phone: string | null; google: boolean }
 export interface SignIn { token: string; user: User; isNew: boolean }
-export interface ServerConfig { google: boolean; email: boolean; phone: boolean; dev?: boolean }
+export interface ServerConfig { google: boolean; email: boolean; phone: boolean; dev?: boolean; /** The server has a model to help with messages the rules don't understand. */ ai?: boolean }
 
 export class ApiError extends Error { constructor(code: string, status?: number, details?: object); code: string; status: number; details: any; readonly offline: boolean }
 export interface Api {
@@ -62,6 +66,12 @@ export interface Client {
   settings(): Settings; setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void; messages(): Message[]; clearChat(): void;
   /** The id of the reply whose changes the message "undo" would take back, or null. */
   undoable(): string | null;
+  /** Carries out actions from the fixed list (a suggestion the person accepted). The reply lands in the messages, and "undo" takes it back. */
+  act(actions: Action[]): Message | null;
+  /** What there is to offer right now, from the person's own tasks. Often nothing. */
+  notices(at?: Date): Notice[];
+  /** "Not now": this suggestion is not made again. */
+  decline(key: string): void;
   status(): SyncStatus; version(): number; onChange(fn: () => void): () => void; setOnline(online: boolean): void; signedIn(): Promise<boolean>; flush(): Promise<void>; stop(): Promise<void>; wipe(): Promise<void>;
 }
 export function createClient(options: { storage: Storage; api: Pick<Api, 'sync' | 'message'>; language?: string; now?: () => number; timeZone?: () => string; locale?: () => string | null; autoSync?: boolean }): Client;
@@ -72,7 +82,24 @@ export interface Replica {
 }
 export function createReplica(options?: { now?: () => number; language?: string }): Replica;
 export const DEFAULT_SETTINGS: Settings;
-export function runMessage(options: { replica: Replica; id: string; text: string; context?: Context; locale?: string | null }): { ops: Op[]; reply: Message; context: Context };
+export function runMessage(options: { replica: Replica; id: string; text?: string; context?: Context; locale?: string | null; actions?: unknown; quiet?: boolean }): { ops: Op[]; reply: Message; context: Context; unclear: boolean };
+
+export type RepeatChoice = Pick<Repeat, 'freq'> & Partial<Pick<Repeat, 'every' | 'days' | 'monthBy'>>;
+export type Action =
+  | { do: 'add'; title: string; date?: string | null; time?: string | null; repeat?: RepeatChoice | null }
+  | { do: 'done' | 'reopen' | 'delete'; id: string }
+  | { do: 'move'; id: string; date?: string | null; time?: string | null }
+  | { do: 'rename'; id: string; title: string }
+  | { do: 'repeat'; id: string; repeat: RepeatChoice; date?: string | null }
+  | { do: 'none'; why: 'talk' | 'unclear' };
+export const MAX_ACTIONS: number;
+/** A clean copy of a list of actions; throws when anything in it is not allowed. `ids`: the tasks that may be changed. */
+export function checkActions(raw: unknown, ids: string[]): Action[];
+export type Notice =
+  | { kind: 'waiting'; key: string; taskId: string; title: string }
+  | { kind: 'repeat'; key: string; taskId: string | null; title: string; n: number; repeat: RepeatChoice; date: string; time: string | null };
+export function notices(tasks: Task[], settings: Pick<Settings, 'declined'>, now?: Date): Notice[];
+export function isWaiting(task: Pick<Task, 'title'>): boolean;
 export function replyId(messageId: string): string;
 export function userMessage(text: string, lang: string, createdAt: string): Omit<Message, 'id'>;
 export const MAX_MESSAGE: number;
@@ -103,6 +130,8 @@ export function nthOfMonth(d: Date): number; export function isLastOfMonth(d: Da
 export const MAX_EVERY: number; export const MAX_LIMIT: number;
 
 export function translate(lang: string, key: string, params?: Record<string, string | number | null | undefined>): string;
+/** A counted text with the right plural form for the language. */
+export function plural(lang: string, key: string, n: number, params?: Record<string, string | number | null | undefined>): string;
 export function formatNumber(n: number, lang: string): string;
 export function offsetLabel(minutes: number | null, lang: string): string;
 export function repeatLabel(rule: Partial<Repeat> | null, lang: string, options?: { short?: boolean }): string;

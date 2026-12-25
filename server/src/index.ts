@@ -14,6 +14,7 @@ try {
   await app.listen({ port: config.port, host: config.host });
   console.log(`JustTell server on port ${config.port}${config.databaseUrl ? '' : ', with its own database in server/data'}`);
   if (config.devCodes) console.log('Sign-in codes are printed here instead of being sent.');
+  console.log(config.ai ? `Messages the rules don't understand go to ${config.ai.provider} (${config.ai.model}).` : 'No AI model is set up: messages are read by the built-in rules only.');
 
   const tidy = () => cleanUp(db).catch((e) => console.error('Clean-up failed:', e.message));
   const timer = setInterval(tidy, 6 * 3_600_000);

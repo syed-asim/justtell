@@ -7,12 +7,13 @@
  * Whatever it doesn't recognise goes to the engine as before. When it isn't sure which
  * task is meant it asks, and anything it couldn't use is named in the reply.
  */
-import { isOverdue, toDateKey } from './dates.js';
+import { formatDueLabel, isOverdue, toDateKey } from './dates.js';
 import { TODO_STAGE, DONE_STAGE } from './tasks.js';
 import { Tape, asTyped, normalize } from './normalize.js';
 import { normPattern } from './multilang.js';
 import { STATUS } from './packs/status.js';
 import { translate } from './i18n/index.js';
+import { FIX, FOLLOW_UP_MS } from './sense.js';
 
 const MAX_STEPS = 40;
 const MAX_TASKS = 200; // changed by one message
@@ -79,6 +80,8 @@ function compile(code, stages) {
     butTail: S.except ? new RegExp(`^(?<a>(?:.*?[\\s,.])?(?:${toRe(S.all)}))(?<b>(?:\\s[^.!?;]*?)?),?\\s+(?:${toRe(S.except)})\\s+(?<y>[^.!?;,]+)(?<z>.*)$`, 'u') : null, plural: whole(S.plural), nthOf: list(S.nthOf), nth: S.nth.map(whole), last: whole(S.last),
     both: new RegExp(`^(?:${S.both || 'x{99}'})\\s+(?=.+\\s.+\\s)`, 'iu'), noise: words(S.noise), strip: S.strip ? new RegExp(toRe(S.strip), 'gu') : null,
     lone: S.lone ? whole(S.lone) : null,
+    // "No, …", "I meant …": what follows may be a new time for the task before.
+    fix: FIX[code] ? new RegExp(`^[\\s¿¡]*(?:(?:${toRe(FIX[code])})${spaced ? '(?:[\\s,.:;!-]+|$)' : '[\\s,.:;!-]*'})+`, 'u') : null,
     verbs: new Map(Object.entries({ ...S.verbs, ...S.doingVerbs }).map(([w, base]) => [normalize(w), normalize(base).split(' ')])),
     same: (S.same || []).map((g) => new Set(g)),
     // Where a message can be cut: after a sentence, or at a comma or joining word.
@@ -122,7 +125,7 @@ export function createReporter({ engine, assistant: A, code, replyLang }) {
   const c = compile(code, getStages());
   const { S } = c;
   const noise = (c.noiseWords ||= new Set([...c.noise, ...A.wordsOf(S.noise)]));
-  let ctx = { pending: null, lastTaskId: null, shown: [], queue: [] };
+  let ctx = { pending: null, lastTaskId: null, shown: [], queue: [], at: 0 };
   const t = (key, params) => translate(replyLang, `a.${key}`, params);
   const reply = (message, extra = {}) => ({ message, actionLog: [], queries: [], note: '', ...extra });
   const stageById = (id) => getStages().find((s) => s.id === id) || null;
@@ -589,7 +592,7 @@ export function createReporter({ engine, assistant: A, code, replyLang }) {
       const head = changes.length > 1 && !same ? [t('changedMany', { n: new Set(log.map((e) => e.taskId)).size })] : changes.map((r) => r.message);
       ctx.pending = question?.pending || null;
       ctx.queue = later.slice(0, 3);
-      return reply([...head, ...notes, ...silent.map((r) => r.message), question?.text].filter(Boolean).join('\n\n'), { actionLog: log, queries: results.flatMap((r) => r.queries), note: changes.length === 1 ? changes[0].note : '' });
+      return reply([...head, ...notes, ...silent.map((r) => r.message), question?.text].filter(Boolean).join('\n\n'), { actionLog: log, queries: results.flatMap((r) => r.queries), note: changes.length === 1 ? changes[0].note : '', unclear: !log.length && !question && notes.length > 0 && !silent.length });
     }
     return { step, change, add, results, addNewStage, finish };
   }
@@ -634,6 +637,27 @@ export function createReporter({ engine, assistant: A, code, replyLang }) {
     return r;
   }
 
+  /**
+   * "No, 4pm", "make it Friday", "an hour later": a new time or day for the task we were just
+   * talking about, not a new task. Without correcting words ("4pm") only right after that task.
+   */
+  function correction(text) {
+    const last = getTask(ctx.lastTaskId);
+    if (!last || last.status !== 'pending') return null;
+    const tape = new Tape(text);
+    // "What do I have tomorrow?" asks; it doesn't move anything.
+    if (/[?？؟]\s*$/u.test(text) || c.question?.test(tape.text.replace(/[\s.!]+$/u, '').trim()) || A.probe(text).query) return null;
+    const m = c.fix?.exec(tape.text);
+    if (!m && !(Date.now() - ctx.at < FOLLOW_UP_MS)) return null;
+    const rest = m ? tape.original.slice(m[0].length < tape.map.length ? tape.map[m[0].length] : tape.original.length).join('').trim() : text.trim();
+    const when = rest && A.onlyWhen(rest, last);
+    if (!when) return null;
+    A.setContext({ pending: null, lastTaskId: last.id });
+    // "Actually Friday", when it is on Friday already: say so, change nothing.
+    if ((when.date || last.dueDate) === last.dueDate && (when.time || last.dueTime) === last.dueTime) return { message: t('alreadyWhen', { title: last.title, when: formatDueLabel(last) }), actionLog: [], queries: [], note: '' };
+    return A.act('move', last, { when });
+  }
+
   /** Returns the reply, or null when the engine should handle the message itself. */
   function process(message) {
     // "im", "ive", "dont": as people type on a phone.
@@ -651,6 +675,8 @@ export function createReporter({ engine, assistant: A, code, replyLang }) {
       ctx.pending = null; ctx.queue = [];
       A.setContext({ pending: null, lastTaskId: ctx.lastTaskId });
     }
+    const fixed = correction(text);
+    if (fixed) return fixed;
     const steps = plan(text);
     const [first] = steps;
     if (!first) return null;
@@ -677,10 +703,11 @@ export function createReporter({ engine, assistant: A, code, replyLang }) {
       // What "the second one" and "both" refer to next.
       const listed = r.queries.flatMap((q) => (q.tasks || []).map((x) => x.id));
       const changed = [...new Set(r.actionLog.map((e) => e.taskId))];
+      ctx.at = r.actionLog.length ? Date.now() : 0; // a time alone only follows a change, not a question
       if (listed.length) ctx.shown = listed.slice(0, 20); else if (changed.length > 1) ctx.shown = changed.slice(0, 20); else if (r.actionLog.some((e) => e.type === 'ADDED')) ctx.shown = [];
       return r;
     },
-    getContext: () => ({ pending: ctx.pending, lastTaskId: ctx.lastTaskId, shown: ctx.shown, queue: ctx.queue }),
-    setContext(saved) { ctx = { pending: saved?.pending || null, lastTaskId: saved?.lastTaskId || null, shown: Array.isArray(saved?.shown) ? saved.shown : [], queue: Array.isArray(saved?.queue) ? saved.queue : [] }; A.setContext({ pending: ctx.pending, lastTaskId: ctx.lastTaskId }); },
+    getContext: () => ({ pending: ctx.pending, lastTaskId: ctx.lastTaskId, shown: ctx.shown, queue: ctx.queue, at: ctx.at }),
+    setContext(saved) { ctx = { pending: saved?.pending || null, lastTaskId: saved?.lastTaskId || null, shown: Array.isArray(saved?.shown) ? saved.shown : [], queue: Array.isArray(saved?.queue) ? saved.queue : [], at: Number(saved?.at) || 0 }; A.setContext({ pending: ctx.pending, lastTaskId: ctx.lastTaskId }); },
   };
 }

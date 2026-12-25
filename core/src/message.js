@@ -13,6 +13,7 @@ import { detectLanguage } from './detect.js';
 import { translate } from './i18n/index.js';
 import { createReporter } from './report.js';
 import { checkOp, isDeleted, keyOf } from './records.js';
+import { checkActions, runActions } from './actions.js';
 
 export const MAX_MESSAGE = 1000;
 export const replyId = (messageId) => deriveId(`${messageId}|reply`);
@@ -94,9 +95,13 @@ function fitting(log) {
 }
 
 /**
- * @returns {{ ops: object[], reply: object, context: object }}
+ * `actions`: a list from actions.js to carry out in place of reading the text (chosen by a
+ * hosted model, or by a suggestion the person accepted). `quiet`: nobody typed anything, so
+ * the reply doesn't answer a message.
+ *
+ * @returns {{ ops: object[], reply: object, context: object, unclear: boolean }} `unclear`: nothing in the message was understood.
  */
-export function runMessage({ replica, id, text, context = null, locale = null }) {
+export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, quiet = false }) {
   const { engine } = replica;
   const appLanguage = replica.currentLanguage();
   const { lang, replyLang } = detectLanguage(text, appLanguage);
@@ -113,7 +118,16 @@ export function runMessage({ replica, id, text, context = null, locale = null })
     const steps = Array.isArray(context?.undo) ? JSON.parse(JSON.stringify(context.undo)) : [];
     let undone = null;
     let result;
-    if (reporter.isUndo(text)) {
+    if (actions) {
+      // Checked here as well, against the tasks as they are now.
+      try {
+        result = runActions({ engine, assistant, actions: checkActions(actions, engine.getTasks().map((x) => x.id)), replyLang });
+      } catch (e) {
+        if (!String(e?.message).startsWith('action:')) console.error(e);
+        result = say('failed');
+      }
+      reporter.setContext({ ...context, pending: null, queue: [], lastTaskId: result.lastTaskId || context?.lastTaskId || null });
+    } else if (reporter.isUndo(text)) {
       undone = undo(replica, steps);
       const [first] = undone.log;
       result = undone.log.length > 1 ? say('undoneMany', { n: undone.log.length }) : first ? say(['RESTORED', 'REOPENED'].includes(first.type) ? 'restored' : 'undone', { title: first.title }) : undone.ops.length ? say('okay') : say('nothingToUndo');
@@ -135,14 +149,14 @@ export function runMessage({ replica, id, text, context = null, locale = null })
       text: [result.message, result.note].filter(Boolean).join('\n\n').slice(0, 4000),
       lang: replyLang,
       createdAt: new Date(replica.stampTime()).toISOString(),
-      replyTo: id,
+      replyTo: quiet ? null : id,
       log: fitting(result.actionLog.map((a) => ({ type: a.type.toUpperCase(), taskId: a.taskId, title: a.title, detail: a.detail || '' }))),
       queries: result.queries.map((q) => ({ filter: q.filter, label: q.label, total: q.total ?? 0, ids: (q.tasks || []).map((t) => t.id) })),
     };
     let history = undone ? steps.slice(0, -1) : ops.length ? [...steps, { reply: replyId(id), changes: reverse(ops, before) }].slice(-UNDO_STEPS) : steps;
     while (history.length && JSON.stringify(history).length > UNDO_SIZE) history = history.slice(1);
     ops.push(replica.put('message', replyId(id), { body }));
-    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history } };
+    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history }, unclear: Boolean(result.unclear) };
   } finally {
     engine.setIdSource(null);
     setLocale(localeBefore);

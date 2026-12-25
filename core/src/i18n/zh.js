@@ -41,10 +41,12 @@ export default {
   'log.ADDED': '已添加', 'log.UPDATED': '已更新', 'log.COMPLETED': '已完成', 'log.REOPENED': '已重新打开', 'log.DELETED': '已删除', 'log.RESTORED': '已恢复',
   'sum.completed': '今天完成', 'sum.today': '今天到期', 'sum.overdue': '已逾期', 'sum.open': '未完成', 'sum.next': '接下来：{title}',
 
+  'tab.today': '今天', 'today.count': ['今天有{n}件事。'], 'today.first': '第一件：{title}，{time}。', 'today.none': '今天没有安排。', 'today.earlier': '之前剩下的：{n}', 'today.noDay': '还没有日期', 'today.youSaid': '你说：{text}', 'today.allTasks': '全部任务', 'today.basic': '基础模式', 'today.basicHint': '助手现在没有使用 AI。你仍然可以通过打字来添加、修改和完成任务。', 'today.conversation': '对话', 'notice.waiting': '“{title}”有消息了吗？', 'notice.waitingYes': '有了，已完成', 'notice.waitingNo': '还没有', 'notice.waitingLater': '我明天再问你。', 'notice.repeat': '你经常做这件事。要让它自动重复吗？', 'notice.repeatYes': '重复', 'notice.notNow': '暂时不用', 'did.title': '我做了什么', 'did.intro': '我改动的每一处，以及原因。你可以撤销改动，从最近的开始。', 'did.empty': '还没有。我替你改动内容后会显示在这里。', 'did.suggestion': '你接受的一条建议', 'task.noDay': '没有日期', 'task.anyTime': '任意时间', 'task.reminder': '提醒：{when}', 'task.noReminder': '不提醒', 'task.guess': '虚线部分是我猜的。点一下可以修改。', 'task.allSettings': '全部设置',
   'a.hello': '你好！告诉我要做什么，我会帮你记住。',
   'a.help': '告诉我任务和时间。你也可以告诉我进展，比如“报告做完了”“水龙头在进行中”“把它改到周五”，或者问有哪些安排。说“撤销”可以取消上一次更改。',
   'a.anytime': '不客气！', 'a.okay': '好的。', 'a.failed': '没有成功，换个说法试试。', 'a.askWhat': '要添加什么？',
   'a.notUnderstood': '我没听懂。我可以添加、修改、查找和完成任务。', 'a.notFound': '找不到名为“{title}”的任务。', 'a.whichTask': '你指的是哪个任务？', 'a.whichOne': '你指的是哪一个？',
+  'a.guessedDay': '日期是我猜的。', 'a.already': '“{title}”已经在你的清单里了。', 'a.alreadyWhen': '“{title}”已经在你的清单里了：{when}。', 'a.alreadyNow': '“{title}”本来就在你的清单里，现在是：{when}。', 'a.nothingAdded': '好的。我没有添加任何内容。',
   'a.added': '已添加“{title}”。', 'a.addedWhen': '已添加“{title}”：{when}。', 'a.addedMany': '已添加任务：{n}', 'a.repeats': '重复：{detail}。', 'a.reminderSet': '提醒：{when}。',
   'a.completed': '做得好！“{title}”已完成。', 'a.next': '下一次：{when}。', 'a.alreadyDone': '“{title}”已经完成了。', 'a.alreadyOpen': '“{title}”已经在列表里了。', 'a.restored': '“{title}”已回到列表。', 'a.deleted': '已删除“{title}”。说“撤销”可以恢复。',
   'a.updated': '已更新“{title}”：{detail}。', 'a.moved': '已更改“{title}”：{when}。', 'a.reminderOn': '我会提醒你“{title}”：{when}。', 'a.reminderOff': '不再提醒“{title}”。', 'a.askWhen': '“{title}”安排在什么时候？', 'a.timePassed': '那个时间已经过了。',

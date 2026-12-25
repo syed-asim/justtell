@@ -8,6 +8,7 @@ import {
 } from './dates.js';
 import { repeatPhrase, shortRepeat } from './recurrence.js';
 import { TODO_STAGE, DONE_STAGE } from './tasks.js';
+import { englishTalk, twinOf } from './sense.js';
 
 export function createEnglish(T, { getSettings }) {
   const {
@@ -94,6 +95,14 @@ export function createEnglish(T, { getSettings }) {
       const n = Number(m[1] || m[2] || m[3]);
       if (n >= 1 && n <= 31) { dueDate = nextMonthDay(n, now); repeat = { freq: 'month', monthBy: 'date' }; }
     }) && repeat) return { text: done(), repeat, dueDate, alarm, alertRepeat };
+    // Several days named together repeat every week: "mon wed fri", "on Monday, Wednesday and Friday".
+    take(new RegExp(`[,\\s]+(?:(?:${every}|on)\\s+)?(${WD_ANY}(?:(?:\\s*(?:,|&|/|\\band\\b)\\s*|\\s+)(?:on\\s+)?${WD_ANY})+)\\b(?!\\s+(?:of|after)\\b)`, 'i'), (m) => {
+      const days = [...new Set(m[1].split(/\s*(?:,|&|\/|\band\b|\s)\s*/i).map((w) => w.replace(/^on\s+/i, '')).filter(Boolean).map(wdIndex))].filter((n) => n !== undefined);
+      if (days.length < 2) return false;
+      repeat = { freq: 'week', days };
+      return true;
+    });
+    if (repeat) return { text: done(), repeat, dueDate, alarm, alertRepeat };
     take(new RegExp(`[,\\s]+(?:${every}|on)\\s+(${WD_ANY}(?:\\s*(?:,|&|and|or)\\s*(?:on\\s+)?${WD_ANY})*)\\b(?!\\s+(?:of|after)\\b)`, 'i'), (m) => {
       // "on Monday" is a date; "on Mondays" and "every Monday" repeat.
       if (!/^,?\s*(?:every|each)/i.test(m[0].trim()) && !/s$/i.test(m[1].split(/\s*(?:,|&|\band\b|\bor\b)\s*/i)[0])) return false;
@@ -533,7 +542,7 @@ export function createEnglish(T, { getSettings }) {
       const p = cleanTarget(phrase);
       return reply(p && !PRONOUN.test(p)
         ? `I couldn't find a task matching ${quote(p)}. You can check the exact name in My Tasks.`
-        : 'Which task do you mean? Tell me its name, like “my chemistry task”.');
+        : 'Which task do you mean? Tell me its name, like “my chemistry task”.', { unclear: true });
     }
     if (candidates.length > 1) return askWhich(candidates, action, payload);
     return perform(action, candidates[0], payload);
@@ -723,6 +732,8 @@ export function createEnglish(T, { getSettings }) {
 
   /* ---------- Creating tasks ---------- */
 
+  const REMIND_ME = /^(?:please\s+)?(?:can you\s+|could you\s+)?remind\s+me\b/i;
+
   function handleCreate(text, now) {
     if (probing) return probed({ create: true });
     const parsed = splitRequests(text).map((chunk) => {
@@ -749,11 +760,12 @@ export function createEnglish(T, { getSettings }) {
       return reply(`Just to be sure, does “${a}/${b}” mean ${fmt(a, b)} or ${fmt(b, a)}? Please write the month as a word, like “${fmt(a, b)}”.`);
     }
 
-    const created = [];
+    const created = []; const already = []; const filled = [];
     const skipped = [];
     for (const p of parsed) {
       if (!p.title || p.title.length < 2 || !/[\p{L}]/u.test(p.title)) { skipped.push(p.chunk); continue; }
-      const task = createTask({
+      const guessedDay = Boolean(p.when.dateFromTime && p.when.date && !p.rep.repeat && !p.rep.dueDate);
+      const input = {
         title: p.title,
         // "Every Monday at 7": the time alone doesn't pick the day, the repeat does.
         dueDate: p.rep.dueDate || (p.rep.repeat && p.when.dateFromTime ? null : p.when.date) || null,
@@ -765,19 +777,28 @@ export function createEnglish(T, { getSettings }) {
         ...(p.flags.category ? { category: p.flags.category } : {}),
         ...(p.flags.reminderEnabled === false ? { reminderEnabled: false } : {}),
         ...(p.offset !== undefined && (p.when.date || p.rep.repeat || p.rep.dueDate) && p.flags.reminderEnabled !== false ? { reminderEnabled: true, reminderOffset: p.offset } : {}),
-      }, 'chat');
-      created.push(task);
+      };
+      // Already on the list: nothing is added twice. A day or time it didn't have yet is filled in.
+      const twin = twinOf(getTasks(), wordsOf, input);
+      if (twin?.fill) { filled.push(updateTask(twin.task.id, { ...twin.fill, reminderEnabled: true }).after); continue; }
+      if (twin) { already.push(twin.task); continue; }
+      created.push(createTask({ ...input, said: p.chunk, guessed: guessedDay ? ['date'] : [] }, 'chat'));
     }
 
-    if (!created.length) return reply(`Sorry, I didn't quite catch that. ${HELP_TEXT}`);
-    lastTaskId = created[created.length - 1].id;
-    const actionLog = created.map((t) => logEntry('Added', t, [formatDueLabel(t), t.repeat ? shortRepeat(t.repeat) : '', t.alarmSound ? 'alarm' : '', t.priority !== 'medium' ? `${t.priority} priority` : '', t.category || ''].filter(Boolean).join(' · ')));
+    const last = created.at(-1) || filled.at(-1) || already.at(-1);
+    if (!last) return reply(`Sorry, I didn't quite catch that. ${HELP_TEXT}`, { unclear: true });
+    lastTaskId = last.id;
+    const actionLog = [
+      ...created.map((t) => logEntry('Added', t, [formatDueLabel(t), t.repeat ? shortRepeat(t.repeat) : '', t.alarmSound ? 'alarm' : '', t.priority !== 'medium' ? `${t.priority} priority` : '', t.category || ''].filter(Boolean).join(' · '))),
+      ...filled.map((t) => logEntry('Updated', t, formatDueLabel(t))),
+    ];
 
-    let message;
+    const lines = [];
     if (created.length === 1) {
       const t = created[0];
       const when = whenPhrase(t, 'for');
-      message = when ? `Got it! I've added ${quote(t.title)} ${when}.` : `Got it! I've added ${quote(t.title)} to your list.`;
+      let message = when ? `Added ${quote(t.title)} ${when}.` : `Added ${quote(t.title)}.`;
+      if (t.guessed.includes('date')) message += ' I guessed the day.';
       if (t.repeat) message += ` It repeats ${repeatPhrase(t.repeat, { withEnd: false })}.`;
       if (t.alarmSound && t.reminderAt) message += ` An alarm will ring ${reminderMoment(t)}${t.alertRepeat ? `, and again every ${t.alertRepeat === 60 ? 'hour' : `${t.alertRepeat} min`} until you answer it` : ''}.`;
       else if (t.alertRepeat && t.reminderAt) message += ` I'll keep reminding you every ${t.alertRepeat === 60 ? 'hour' : `${t.alertRepeat} minutes`} until you answer.`;
@@ -785,9 +806,16 @@ export function createEnglish(T, { getSettings }) {
       if (t.category) message += ` It's in ${t.category}.`;
       if (Number.isInteger(t.reminderOffset) && t.reminderOffset > 0 && t.reminderAt) message += ` I'll remind you ${describeOffset(t.reminderOffset)} (${reminderMoment(t)}).`;
       else if (parsed[0].offset !== undefined && !t.dueDate) message += ' Give it a due date and I can remind you before it.';
-    } else {
-      message = `Got it! I've added all ${created.length}.`;
-    }
+      else if (!t.dueDate && REMIND_ME.test(parsed[0].chunk)) {
+        // "Remind me to call Sam": there is nothing to remind at yet, so ask instead of staying silent.
+        pending = { kind: 'when', taskId: t.id, enableReminder: true };
+        message += ' When should I remind you?';
+      }
+      lines.push(message);
+    } else if (created.length) lines.push(`Added ${created.length} tasks.`);
+    for (const t of filled) lines.push(`${quote(t.title)} was already on your list. It's now ${whenPhrase(t, 'for')}.`);
+    for (const t of already) lines.push(`${quote(t.title)} is already on your list${t.dueDate ? ` ${whenPhrase(t, 'for')}` : ''}.`);
+    const message = lines.join(' ');
     const note = skipped.length ? `I wasn't sure what to add for ${skipped.map(quote).join(', ')}.` : '';
     return reply(message, { actionLog, note });
   }
@@ -805,7 +833,7 @@ export function createEnglish(T, { getSettings }) {
       if (hits.length === 1) lastTaskId = hits[0].id;
       return reply(hits.length === 1 ? `${quote(hits[0].title)} is in ${getStages().find((s) => s.id === hits[0].stage)?.name || 'your list'}.` : 'Here\'s what I found:', { queries: [{ filter: 'match', label: hits.length === 1 ? 'Matching task' : 'Matching tasks', total: hits.length, tasks: hits }] });
     }
-    return reply("Sorry, I didn't understand that. I can add, change and find your tasks. Try “What do I have today?”, or say “help” for more examples.");
+    return reply("Sorry, I didn't understand that. I can add, change and find your tasks. Try “What do I have today?”, or say “help” for more examples.", { unclear: true });
   }
 
   function handleQuery(text, now) {
@@ -1136,6 +1164,10 @@ export function createEnglish(T, { getSettings }) {
     if (HELP.test(bare)) return reply(HELP_TEXT);
     if (THANKS.test(bare)) return reply("Anytime! Tell me whenever there's something else to add or change.");
 
+    // "Hmm not sure", "ok great thanks", "I love milk": talk, not a task.
+    const talk = englishTalk(bare);
+    if (talk && !extractWhen(bare, now).found) return reply(talk === 'thanks' ? "You're welcome." : "Okay. I didn't add anything.");
+
     if ((m = bare.match(COULDNT))) return withTarget(m[1], history, 'pending', 'couldnt');
     if (!isQuestion && (m = bare.match(DONE_I))) return withTarget(m[1], history, 'pending', 'complete');
     if ((m = bare.match(WHEN_Q))) return withTarget(m[1], history, null, 'whenis');
@@ -1168,8 +1200,30 @@ export function createEnglish(T, { getSettings }) {
   const ADD_START = /^(?:please\s+)?(?:remind me|remember to|don'?t (?:let me )?forget|make sure (?:i|to)|i\s+(?:really\s+|still\s+|also\s+)?(?:need|have|want|got|ought|plan)\s+to|i(?:'m|\s+am)\s+(?:going|supposed)\s+to|i'll\b|i will\b|i must\b|i should\b|i gotta\b|need to|have to|got to|gotta|add\b|create\b|new task|todo:|task:)/i;
   const VERB_START = new RegExp(`^(?:please\\s+)?(?!i\\b|i')${STARTERS}\\b`, 'i');
 
+  const SHIFT = /^(?:(?:push|move|bump|shift|delay|postpone)\s+(?:it|that)\s+(?:back\s+|forward\s+|up\s+)?(?:by\s+)?)?(half\s+an|an?|one|two|three|four|five|six|\d{1,3})\s*(min(?:ute)?s?|hours?|hrs?|days?|weeks?)\s+(later|earlier|sooner|after|before|back)$/i;
+  /** A text that is nothing but a day or a time ("4pm", "at 5 tomorrow", "an hour later"), read for `task`. Otherwise null. */
+  function onlyWhen(input, task) {
+    const text = String(input).replace(/[’‘]/g, "'").replace(/\s+/g, ' ').replace(/[.!]+$/, '').replace(/^(?:at|to|for|on|by)\s+/i, '').replace(/[,\s]+(?:instead|please|rather|not\s+.+)$/i, '').trim();
+    const m = SHIFT.exec(text);
+    if (m && task) {
+      const n = /half/i.test(m[1]) ? 0.5 : toNumber(m[1]);
+      const unit = m[2][0].toLowerCase(); const sign = /earlier|sooner|before/i.test(m[3]) ? -1 : 1;
+      if (unit === 'm' || unit === 'h') {
+        const at = task.dueDate && task.dueTime ? combineDateTime(task.dueDate, task.dueTime) : null;
+        if (!at || !n) return null;
+        at.setMinutes(at.getMinutes() + sign * n * (unit === 'h' ? 60 : 1));
+        return { date: toDateKey(at), time: toTimeKey(at) };
+      }
+      if (!Number.isInteger(n)) return null;
+      return { date: toDateKey(addDays(task.dueDate ? parseDateKey(task.dueDate) : startOfDay(new Date()), sign * n * (unit === 'w' ? 7 : 1))), time: null };
+    }
+    const when = extractWhen(text, new Date());
+    if (!when.date && !when.time) return null;
+    return /[\p{L}\p{N}]/u.test(makeTitle(when.text)) ? null : when;
+  }
+
   return {
-    processMessage, getContext, setContext, probe,
+    processMessage, getContext, setContext, probe, onlyWhen,
     /** An answer to the question that is open, or null. */
     answer: (s) => (pending ? resolvePending(String(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim(), [], new Date()) : null),
     readDate: (s) => extractWhen(s, new Date()),

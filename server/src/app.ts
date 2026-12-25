@@ -2,7 +2,8 @@ import cors from '@fastify/cors';
 import Fastify, { type FastifyRequest } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
 import { LANGUAGES, MAX_CONTEXT, MAX_MESSAGE, replyId, type Message } from '@justtell/core';
-import { answer, safeTimeZone } from './assistant.ts';
+import { AiFailure, createInterpreter, type Interpreter } from './ai/index.ts';
+import { answer, safeTimeZone, type Moment } from './assistant.ts';
 import { cleanName, createAuth, type Session } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
@@ -11,10 +12,10 @@ import { createBurstLimit, createLimits } from './limits.ts';
 import { createSenders, type Senders } from './senders.ts';
 import { allRecords, applyOps, changesSince, lockUser } from './sync.ts';
 
-export interface AppOptions { db: Db; config: Config; senders?: Senders; googleKeys?: JWTVerifyGetKey; logger?: boolean }
+export interface AppOptions { db: Db; config: Config; senders?: Senders; googleKeys?: JWTVerifyGetKey; logger?: boolean; /** For tests: a model that is not a real one. */ interpreter?: Interpreter | null }
 type Body = Record<string, unknown>;
 
-export async function createApp({ db, config, senders = createSenders(config), googleKeys, logger = false }: AppOptions) {
+export async function createApp({ db, config, senders = createSenders(config), googleKeys, logger = false, interpreter = createInterpreter(config.ai) }: AppOptions) {
   const hops = config.trustProxy;
   const app = Fastify({
     bodyLimit: 2 * 1024 * 1024,
@@ -22,7 +23,8 @@ export async function createApp({ db, config, senders = createSenders(config), g
     // Only what is needed to find a fault: no addresses, no contents, no tokens.
     ...(logger ? { logger: { level: 'info', serializers: { req: (r: { method?: string; routeOptions?: { url?: string } }) => ({ method: r.method, url: r.routeOptions?.url || 'unknown' }) } } } : {}),
   });
-  const auth = createAuth({ db, config, senders, limit: createLimits(db, config.secret), ...(googleKeys ? { googleKeys } : {}) });
+  const limit = createLimits(db, config.secret);
+  const auth = createAuth({ db, config, senders, limit, ...(googleKeys ? { googleKeys } : {}) });
   const burst = createBurstLimit(240, 60_000);
 
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|10\.[\d.]+|192\.168\.[\d.]+|172\.(1[6-9]|2\d|3[01])\.[\d.]+)(:\d+)?$/;
@@ -43,7 +45,8 @@ export async function createApp({ db, config, senders = createSenders(config), g
   const signedIn = async (req: FastifyRequest): Promise<Session> => { const s = await auth.session(req.headers.authorization); burst(s.userId); return s; };
 
   app.get('/health', async () => { await db.query('SELECT 1'); return { ok: true }; });
-  app.get('/v1/config', async () => auth.available());
+  // `ai` only says whether the server has a model. Which one, and its key, never leave the server.
+  app.get('/v1/config', async () => ({ ...auth.available(), ai: Boolean(interpreter) }));
 
   app.post('/v1/auth/start', async (req) => { const b = body(req); return auth.start(b.to, languageOf(b.language), req.ip); });
   app.post('/v1/auth/verify', async (req) => { const b = body(req); return auth.verify(b.challengeId, b.code, b.device, languageOf(b.language), req.ip); });
@@ -83,23 +86,40 @@ export async function createApp({ db, config, senders = createSenders(config), g
     if (typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id)) throw new Refused('bad_request');
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_MESSAGE) throw new Refused('bad_request');
     if (JSON.stringify(b.context ?? null).length > MAX_CONTEXT) throw new Refused('bad_request');
-    return db.tx(async (q) => {
+    const input = { id, text: text.trim(), timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language) };
+    /** One go at answering. With a model at hand and a message the rules didn't understand, nothing is saved yet and the question for the model comes back instead. */
+    const attempt = (actions: unknown[] | null, mayAsk: boolean) => db.tx(async (q) => {
       let { rev, rejected } = await applyOps(q, userId, await lockUser(q, userId), b.ops);
       // A phone that didn't get our answer sends the message again: give the same answer.
       const [done] = await q.query<{ data: { body: Omit<Message, 'id'> } }>("SELECT data FROM records WHERE user_id = $1 AND kind = 'message' AND id = $2", [userId, replyId(id)]);
       let reply: Message; let { context } = b;
       if (done) reply = { id: replyId(id), ...done.data.body };
       else {
-        const result = answer({
-          id, text: text.trim(), context, timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language),
-          records: await allRecords(q, userId, { messages: false }),
-        });
+        const result = answer({ ...input, context, actions, records: await allRecords(q, userId, { messages: false }) });
+        if (mayAsk && result.moment) return { ask: result.moment };
         ({ rev } = await applyOps(q, userId, rev, result.ops));
         ({ reply, context } = result);
       }
       return { ...(await changesSince(q, userId, rev, b.since, rejected)), reply, context };
     });
+    const first = await attempt(null, Boolean(interpreter));
+    if (!first.ask) return first;
+    // The model is asked outside the transaction, so a slow answer holds nothing up. Whatever
+    // goes wrong, the rules answer: the person is never left waiting on a model.
+    return attempt(await askModel(req, userId, input.text, input.language, first.ask), false);
   });
+
+  async function askModel(req: FastifyRequest, userId: string, text: string, language: string, moment: Moment): Promise<unknown[] | null> {
+    try {
+      await limit('ai', userId, config.ai?.perDay ?? 300, 86_400);
+      return await interpreter!.interpret({ text, language, ...moment });
+    } catch (error) {
+      // The reason only: never the message, the tasks or the key.
+      const reason = error instanceof AiFailure ? error.reason : error instanceof Refused ? 'daily limit' : 'error';
+      req.log.warn({ ai: reason }, 'the model gave no answer; the rules answered');
+      return null;
+    }
+  }
 
   return app;
 }

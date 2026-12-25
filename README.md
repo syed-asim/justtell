@@ -52,12 +52,27 @@ The server says at start what is missing, and creates its tables itself.
 ## How it works
 
 - **Sync.** The app writes every change to its own database first and shows it at once. Changes wait in a queue until the server has them. If two phones change the same task, each detail (title, date, stage and so on) keeps its latest change. Sending something twice does no harm.
-- **Messages.** Online, the server reads the message; offline, the phone does, with the same code. Both use word patterns, not an AI model. Besides new tasks they understand what happened to the ones you have, several things at once: “I finished the report, the tap is in progress, and I need to buy bread tomorrow”. When it isn't clear which task is meant, the app asks. “Undo” takes back the last message, up to five in a row.
+- **Messages.** Online, the server reads the message; offline, the phone does, with the same code: word patterns, no AI model needed. Besides new tasks they understand what happened to the ones you have, several things at once: “I finished the report, the tap is in progress, and I need to buy bread tomorrow”. A correction changes the task just made (“dentist tomorrow 3pm”, then “no, 4pm”), saying the same thing twice doesn't add it twice, and small talk adds nothing. When it isn't clear which task is meant, the app asks. “Undo” takes back the last message, up to five in a row.
+- **What it notices.** Only from a person's own tasks, and at most one of each at a time: something done three times at a steady rhythm is offered as a repeat, and a task that starts with “waiting for…” is asked about when its day comes. “Not now” ends an offer for good. `core/src/notice.js`.
 - **Languages.** `core/src/packs` holds the words and phrases (`status.js`: how people say that something is done, started, waiting…), `core/src/i18n` the texts of the app, `core/test/report-cases.js` and `language-cases.js` the sentences every language must understand.
 - **Reminders** are set on the phone itself, so they ring without a connection. Phones allow a limited number, so the next 60 are set, and renewed whenever the app is opened.
 - **Safety.** Codes last 10 minutes and allow 5 tries. Codes and sessions are stored only as fingerprints. On the phone, the session is in the system's secure storage. No analytics, tracking or advertising.
 
-## Adding a hosted model later
+## The AI model (optional)
 
-- **Understanding messages:** `server/src/assistant.ts`. The model works out what a message means; the existing code carries it out, and stays as the fallback.
-- **Speech:** a new server endpoint that turns a recording into text, and a microphone button that puts the text in the message field.
+The server can use a model for the messages its own rules don't understand. People using the app don't set anything up and never see a key: it is a setting of the server, in `server/.env`.
+
+| `AI_PROVIDER` | Also set | Notes |
+| --- | --- | --- |
+| `anthropic` | `AI_API_KEY` | Claude. `AI_MODEL` is optional (`claude-opus-5-6` if not set, which needs an API account with 30-day data retention). |
+| `openai` | `AI_API_KEY`, `AI_MODEL` | OpenAI's API. |
+| `local` | `AI_BASE_URL`, `AI_MODEL` | A model on your own machine, or any server that speaks OpenAI's chat completions protocol (Ollama, LM Studio, llama.cpp, vLLM…). For Ollama: `AI_BASE_URL=http://localhost:11434/v1`. |
+| not set, or `none` | | Rules only. Nothing is sent anywhere. |
+
+- **What is sent.** Only when the rules didn't understand a message: that message, the date and time where the person is, and the titles and dates of their open tasks (plus the last few finished ones). No name, email or phone number, and no ids. With `local` it stays on your machine. Tell the people who use your server, and say so in your privacy policy.
+- **What a model can do.** It answers with actions from a short fixed list (add, done, reopen, move, rename, repeat, delete, nothing): `core/src/actions.js`. The server checks every action against the person's tasks and carries them out with the same code as everything else, so “undo” works. An answer with anything else in it is thrown away whole. Replies are the app's own texts, never the model's words.
+- **When it fails** (no answer in `AI_TIMEOUT_MS`, a wrong key, an answer that isn't allowed), the rules' own answer is given. The log gets one word about why, never the message or the key.
+- **Limits.** `AI_PER_DAY` is how many messages a day one person can have sent to the model (300 if not set).
+- The key is read from the environment only. It is never stored in the database, sent to the app, logged, or included in an export. `GET /v1/config` tells the app only *whether* there is a model, which changes how the first screen looks.
+
+Not there yet: speech (a new endpoint that turns a recording into text, and a microphone button that puts the text in the message field), and using the model for more than unclear messages.

@@ -7,5 +7,7 @@ export { generateId, deriveId } from './ids.js';
 export { TaskError, PRIORITIES, ALERT_REPEATS, STAGE_COLORS, LOCKED_STAGES, TODO_STAGE, DONE_STAGE, MAX_STAGES } from './tasks.js';
 export * from './dates.js';
 export { nthOfMonth, isLastOfMonth, nextOccurrence, normalizeRepeat, MAX_EVERY, MAX_LIMIT } from './recurrence.js';
-export { translate, formatNumber, offsetLabel, repeatLabel, weekdayName, span, unitName, capital, stageNames, isRTL, pickLanguage, LANGUAGE_LIST } from './i18n/index.js';
+export { translate, plural, formatNumber, offsetLabel, repeatLabel, weekdayName, span, unitName, capital, stageNames, isRTL, pickLanguage, LANGUAGE_LIST } from './i18n/index.js';
+export { notices, isWaiting } from './notice.js';
+export { checkActions, MAX_ACTIONS } from './actions.js';
 export { detectLanguage } from './detect.js';

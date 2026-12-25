@@ -16,6 +16,37 @@ export interface Config {
   smsPerDay: number;
   /** Development only: codes are printed and shown in the app instead of being sent. */
   devCodes: boolean;
+  /** The model that helps with messages the rules don't understand, or null: rules only. */
+  ai: AiConfig | null;
+}
+
+export interface AiConfig {
+  /** openai: OpenAI's API. anthropic: Claude. local: a model on your own machine, or any other OpenAI-compatible server. */
+  provider: 'openai' | 'anthropic' | 'local';
+  model: string;
+  key: string | null;
+  baseUrl: string | null;
+  /** Milliseconds to wait for the model before the rules answer instead. */
+  timeout: number;
+  /** How many messages a day one person may have sent to the model. */
+  perDay: number;
+}
+
+/** Used for Claude when AI_MODEL is not set. */
+export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-6';
+
+function readAi(env: NodeJS.ProcessEnv, problems: string[]): AiConfig | null {
+  const provider = (env.AI_PROVIDER || '').trim().toLowerCase();
+  if (!provider || provider === 'none' || provider === 'off') return null;
+  if (provider !== 'openai' && provider !== 'anthropic' && provider !== 'local') { problems.push('AI_PROVIDER must be openai, anthropic, local or none.'); return null; }
+  const model = (env.AI_MODEL || '').trim() || (provider === 'anthropic' ? DEFAULT_CLAUDE_MODEL : '');
+  const key = (env.AI_API_KEY || '').trim() || null;
+  const baseUrl = (env.AI_BASE_URL || '').trim() || null;
+  if (!model) problems.push(`AI_MODEL is required with AI_PROVIDER=${provider}.`);
+  if (provider === 'openai' && !key) problems.push('AI_API_KEY is required with AI_PROVIDER=openai.');
+  if (provider === 'local' && !baseUrl) problems.push('AI_BASE_URL is required with AI_PROVIDER=local, for example http://localhost:11434/v1');
+  if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) problems.push('AI_BASE_URL must start with http:// or https://');
+  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 20_000, 1_000), 120_000), perDay: Math.max(Number(env.AI_PER_DAY) || 300, 1) };
 }
 
 const list = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -32,6 +63,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const googleClientIds = list(env.GOOGLE_CLIENT_IDS);
   if (production && !env.SMTP_URL && !twilio && !googleClientIds.length) problems.push('Nobody could sign in: set GOOGLE_CLIENT_IDS, SMTP_URL or the TWILIO settings.');
   if (production && env.SMTP_URL && !env.MAIL_FROM) problems.push('MAIL_FROM is required with SMTP_URL.');
+  const ai = readAi(env, problems);
   if (problems.length) throw new Error(`Check the server settings:\n- ${problems.join('\n- ')}`);
   const proxies = env.TRUST_PROXY;
   return {
@@ -49,5 +81,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     phoneCountries: list(env.PHONE_COUNTRIES).map((c) => c.toUpperCase()),
     smsPerDay: Number(env.SMS_PER_DAY) || 200,
     devCodes: !production && !env.SMTP_URL && !twilio,
+    ai,
   };
 }

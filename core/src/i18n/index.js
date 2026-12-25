@@ -62,6 +62,13 @@ export function span(n, unit, lang) {
   return forms[(PLURALS[lang] || ((x) => (x === 1 ? 0 : 1)))(n)].replace('{n}', formatNumber(n, lang));
 }
 
+/** A counted text with the right plural: plural('en', 'today.count', 3) → "3 things today". */
+export function plural(lang, key, n, params) {
+  const forms = [].concat(TEXTS[lang]?.[key] ?? en[key] ?? key);
+  const text = forms[Math.min((PLURALS[lang] || ((x) => (x === 1 ? 0 : 1)))(n), forms.length - 1)];
+  return text.replace(/\{(\w+)\}/g, (m, name) => (name === 'n' ? formatNumber(n, lang) : params?.[name] ?? ''));
+}
+
 /** "day", without a number. Arabic says "one day" with a word instead of a digit. */
 export const unitName = (unit, lang) => (TEXTS[lang] || en).units[unit][0].replace('{n}', '').replace(/ واحدة?$/, '').trim();
 
