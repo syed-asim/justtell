@@ -8,9 +8,10 @@
 import { createReplica } from './replica.js';
 import { generateId } from './ids.js';
 import { keyOf } from './records.js';
-import { MAX_MESSAGE, runMessage, undoableReply, userMessage } from './message.js';
+import { MAX_MESSAGE, liveUndo, runMessage, undoableReply, userMessage } from './message.js';
 import { notices } from './notice.js';
 import { checkActions } from './actions.js';
+import { translate } from './i18n/index.js';
 
 const BATCH = 200;
 const RETRY = [5_000, 15_000, 60_000, 300_000];
@@ -172,7 +173,13 @@ export function createClient({
     notices: (at = new Date(clock())) => notices(engine.getTasks(), replica.settings(), at),
     /** "Not now": that suggestion is never made again. */
     decline: (key) => { const list = replica.settings().declined || []; if (!list.includes(key)) silently(() => commit([replica.put('settings', 'main', { declined: [...list, String(key).slice(0, 120)].slice(-200) })])); },
-    undoable: () => undoableReply(meta.context),
+    undoable: () => undoableReply(meta.context, replica),
+    /** The Undo button: takes back what `undoable()` names, passing over steps that were changed again by hand since. */
+    undo: () => {
+      const steps = liveUndo(meta.context, replica);
+      if (steps.length !== (meta.context?.undo?.length || 0)) commit([], { context: { ...meta.context, undo: steps } });
+      return sendMessage(translate(replica.currentLanguage(), 'undo'));
+    },
     clearChat: () => {
       const last = replica.messages().at(-1)?.createdAt || '';
       const time = new Date(replica.stampTime()).toISOString();

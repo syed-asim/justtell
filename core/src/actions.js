@@ -54,6 +54,8 @@ export function runActions({ engine, assistant, actions, replyLang }) {
   const results = [];
   const say = (message, log = []) => results.push({ message, log });
   const entry = (type, task, detail = '') => ({ type, taskId: task.id, title: task.title, detail });
+  // "for today", not "for Today": English names these days with a capital only at the start of a line.
+  const when = (task) => (replyLang === 'en' ? formatDueLabel(task).replace(/^(Today|Tomorrow|Yesterday)\b/, (w) => w.toLowerCase()) : formatDueLabel(task));
   let unclear = false;
   for (const a of actions) {
     const task = a.id ? engine.getTask(a.id) : null;
@@ -66,11 +68,11 @@ export function runActions({ engine, assistant, actions, replyLang }) {
       case 'add': {
         const input = { title: a.title, dueDate: a.date || (a.repeat || a.time ? todayKey() : null), dueTime: a.time, ...(a.repeat ? { repeat: a.repeat } : {}) };
         const twin = twinOf(engine.getTasks(), assistant.wordsOf, input);
-        if (twin?.fill) { const { after } = engine.updateTask(twin.task.id, { ...twin.fill, reminderEnabled: true }); say(t('alreadyNow', { title: after.title, when: formatDueLabel(after) }), [entry('UPDATED', after, formatDueLabel(after))]); break; }
-        if (twin) { say(twin.task.dueDate ? t('alreadyWhen', { title: twin.task.title, when: formatDueLabel(twin.task) }) : t('already', { title: twin.task.title })); break; }
+        if (twin?.fill) { const { after } = engine.updateTask(twin.task.id, { ...twin.fill, reminderEnabled: true }); say(t('alreadyNow', { title: after.title, when: when(after) }), [entry('UPDATED', after, formatDueLabel(after))]); break; }
+        if (twin) { say(twin.task.dueDate ? t('alreadyWhen', { title: twin.task.title, when: when(twin.task) }) : t('already', { title: twin.task.title })); break; }
         const made = engine.createTask(input, 'chat');
         const detail = [formatDueLabel(made), made.repeat ? repeatLabel(made.repeat, replyLang) : ''].filter(Boolean).join(' · ');
-        say([made.dueDate ? t('addedWhen', { title: made.title, when: formatDueLabel(made) }) : t('added', { title: made.title }), made.repeat ? t('repeats', { detail: repeatLabel(made.repeat, replyLang) }) : ''].filter(Boolean).join(' '), [entry('ADDED', made, detail)]);
+        say([made.dueDate ? t('addedWhen', { title: made.title, when: when(made) }) : t('added', { title: made.title }), made.repeat ? t('repeats', { detail: repeatLabel(made.repeat, replyLang) }) : ''].filter(Boolean).join(' '), [entry('ADDED', made, detail)]);
         break;
       }
       case 'done': case 'reopen': case 'delete': {

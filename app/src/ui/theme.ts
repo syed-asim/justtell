@@ -8,6 +8,8 @@ const light = {
   accent: '#3150e6', accentInk: '#2741c9', accentSoft: '#eef1fe', onAccent: '#ffffff',
   danger: '#d63636', onDanger: '#ffffff', dangerInk: '#c22f2f', dangerSoft: '#fdefef', warningInk: '#9a5310', warningSoft: '#fdf4e8',
   success: '#1f9d61', successInk: '#167a4a', successSoft: '#e9f7f0', high: '#e5484d', invert: '#17171c', onInvert: '#ffffff', shade: 'rgba(15,15,22,.42)', shadow: 'rgba(20,20,40,.12)',
+  // The panel JustTell speaks from, and the text on it.
+  hero: '#3150e6', onHero: '#ffffff', onHeroSoft: '#dfe5ff',
 };
 export type Colors = typeof light;
 const dark: Colors = {
@@ -16,6 +18,7 @@ const dark: Colors = {
   accent: '#6d86ff', accentInk: '#9aabff', accentSoft: '#1f2446', onAccent: '#0b0d1c',
   danger: '#f0605f', onDanger: '#1d0a0b', dangerInk: '#ff8f8e', dangerSoft: '#3a1c1e', warningInk: '#f6bd7f', warningSoft: '#36261a',
   success: '#3fc185', successInk: '#3fc185', successSoft: '#16302a', high: '#f0605f', invert: '#f2f2f5', onInvert: '#121215', shade: 'rgba(0,0,0,.6)', shadow: 'rgba(0,0,0,.5)',
+  hero: '#27307a', onHero: '#ffffff', onHeroSoft: '#c9d2ff',
 };
 
 /** Board stage colours, readable as dots on both backgrounds. */

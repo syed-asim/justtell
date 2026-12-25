@@ -1,208 +1,261 @@
-/** The assistant: say what you need to do. */
-import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View, type TextInputKeyPressEvent } from 'react-native';
-import { formatChatTime, formatNumber, isRTL, MAX_MESSAGE, type ActionLog, type Message, type Task } from '@justtell/core';
+/** The first screen: what today holds, what the assistant has to say, and a place to tell it something. */
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState, type ReactNode } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { addDays, capital, formatNumber, formatTime, plural, relativeDayLabel, repeatLabel, toDateKey, type Action, type Message, type Notice, type Task } from '@justtell/core';
+import { Composer, LogCard, Results, useSend } from '../../features/chat';
 import { SyncBar } from '../../features/sync-bar';
-import { TaskRow } from '../../features/task-row';
+import { CheckCircle, useTaskActions } from '../../features/task-row';
+import { freshReply, todayOf } from '../../features/today';
 import { useApp, useData, useNow } from '../../state/app';
-import { Icon, type IconName } from '../../ui/icons';
-import { Center, Header, hintDirection, IconButton, T, Tap } from '../../ui/kit';
+import { localeFor } from '../../state/device';
+import { Center, IconButton, T, Tap } from '../../ui/kit';
 import { useOverlay } from '../../ui/overlay';
-import { radius, useTheme, type Colors } from '../../ui/theme';
+import { useTheme } from '../../ui/theme';
 
-const LOG: Record<ActionLog['type'], [IconName, keyof Colors]> = { ADDED: ['plus', 'successInk'], UPDATED: ['edit', 'accentInk'], COMPLETED: ['check', 'successInk'], REOPENED: ['undo', 'accentInk'], DELETED: ['trash', 'dangerInk'], RESTORED: ['undo', 'successInk'] };
-const FILTERS: Record<string, string> = { today: 'today', tomorrow: 'tomorrow', overdue: 'overdue' };
+/** How many of the older and the undated tasks are listed here; the rest are one tap away. */
+const SHOWN = 3;
 
-export default function AssistantScreen() {
-  const { t, user, errorText } = useApp();
-  const { ask, notify } = useOverlay();
+export default function TodayScreen() {
+  const { t, language, user, ai } = useApp();
   const { c } = useTheme();
   const client = useData();
   const now = useNow();
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const messages = client.messages();
-  const newestFirst = useMemo(() => [...messages].reverse(), [messages.length, messages.at(-1)?.id]);
+  const router = useRouter();
+  const { text, setText, busy, send, undo: takeBack } = useSend();
+  const [sent, setSent] = useState('');
+  // A friendlier line for something a suggestion did ("I'll ask again tomorrow").
+  const [note, setNote] = useState<{ id: string; text: string } | null>(null);
 
-  const send = async (raw: string) => {
-    const value = raw.trim();
-    if (!value || busy) return;
-    setText(''); setBusy(true);
-    try { await client.sendMessage(value); } catch (e) { setText((now_) => now_ || value); notify({ text: errorText(e) }); } finally { setBusy(false); }
-  };
-  const clear = async () => { if (await ask({ title: t('chat.clear'), body: t('chat.clearAsk'), confirm: t('chat.clear') })) client.clearChat(); };
+  const tasks = client.tasks.getTasks();
+  const day = todayOf(tasks, now);
+  const messages = client.messages();
+  // Tasks and messages change the moment something is said; the clock on this screen ticks only twice a minute.
+  const reply = freshReply(messages, Math.max(now.getTime(), Date.now()));
+  const question = reply?.replyTo ? messages.find((m) => m.id === reply.replyTo)?.text || '' : '';
+  const offline = client.status().online === false;
+  const basic = !ai || offline;
+  const fresh = tasks.length === 0 && !reply && !busy;
+
+  const submit = (value: string) => { if (!value.trim() || busy) return; setSent(value.trim()); setNote(null); void send(value); };
+  const open = (task: Task) => router.push({ pathname: '/task', params: { id: task.id } });
+  const all = (filter: string) => router.navigate({ pathname: '/tasks', params: { filter, at: String(Date.now()) } });
+  /** Carries out what a suggestion offered. `say`: what to show instead of the assistant's own sentence. */
+  const act = (actions: Action[], say?: string) => { const done = client.act(actions); setNote(done && say ? { id: done.id, text: say } : null); };
+
+  const said = busy ? sent : question;
+  const youSaid = said ? t('today.youSaid', { text: said }) : '';
+  // What an answer found or changed is shown as cards only where the lists below don't show it already.
+  const listed = new Set([...day.open, ...day.done, ...day.earlier.slice(0, SHOWN), ...day.noDay.slice(0, SHOWN)].map((x) => x.id));
+  const count = day.open.length;
+  const headline = busy ? t('chat.thinking')
+    : reply ? (note?.id === reply.id ? note.text : reply.text)
+    : fresh ? t('chat.intro')
+    : count ? [plural(language, 'today.count', count, { n: formatNumber(count, language) }), day.next ? t('today.first', { title: day.next.title, time: formatTime(day.next.dueTime!) }) : ''].filter(Boolean).join(' ')
+    : t('today.none');
+  const hello = fresh && user?.name ? t('chat.hello', { name: user.name.split(' ')[0] || user.name }) : '';
+  const date = capital(now.toLocaleDateString(localeFor(language), { weekday: 'long', day: 'numeric', month: 'long' }), language);
+  const undo = reply && !busy && client.undoable() === reply.id ? reply : null;
+  // Short notices ("Task completed") appear above the message box, and above the bar with Undo when it is there.
+  const { lift } = useOverlay();
+  const bar = Boolean(undo);
+  useFocusEffect(useCallback(() => { lift(bar ? 118 : 68); return () => lift(0); }, [lift, bar]));
+
+  const buttons = (ink: 'onHero' | 'text2') => (
+    <>
+      <IconButton testID="open-did" icon="history" label={t('did.title')} color={ink} onPress={() => router.push('/did')} />
+      <View style={{ marginEnd: -10 }}><IconButton testID="open-conversation" icon="chat" label={t('today.conversation')} color={ink} onPress={() => router.push('/conversation')} /></View>
+    </>
+  );
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior="padding" enabled={Platform.OS !== 'web'}>
-      <Header title={messages.length ? t('tab.assistant') : ''}>{messages.length ? <IconButton testID="clear-chat" icon="trash" label={t('chat.clear')} color="muted" onPress={clear} /> : null}</Header>
-      <SyncBar />
-      {messages.length ? (
-        <FlatList testID="chat" inverted data={newestFirst} keyExtractor={(m) => m.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 14, width: '100%', maxWidth: 680, alignSelf: 'center' }}
-          ListHeaderComponent={busy ? <Thinking /> : undefined}
-          renderItem={({ item, index }) => {
-            const older = newestFirst[index + 1];
-            const gap = !older || Date.parse(item.createdAt) - Date.parse(older.createdAt) > 30 * 60_000;
-            return (
-              <View style={{ gap: 14 }}>
-                {gap ? <T kind="caption" color="muted" center>{formatChatTime(item.createdAt, now)}</T> : null}
-                <Bubble message={item} now={now} onUndo={index === 0 && !busy && client.undoable() === item.id ? () => send(t('undo')) : undefined} />
-              </View>
-            );
-          }} />
-      ) : <Welcome name={user?.name || ''} now={now} onPick={send} onTry={setText} />}
-      <Composer value={text} onChange={setText} onSend={() => send(text)} busy={busy} />
+      {basic
+        ? <Plain date={date} buttons={buttons('text2')} said={youSaid} line={busy || reply ? headline : ''} />
+        : <Hero date={date} buttons={buttons('onHero')} said={youSaid || hello} headline={headline} />}
+      <ScrollView testID="today" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingTop: 14, paddingBottom: 12, gap: 14 }}>
+        <SyncBar />
+        <Center style={{ paddingHorizontal: 16, gap: 14 }}>
+          {client.notices(now).map((n) => <Offer key={n.key} notice={n} now={now} act={act} decline={() => client.decline(n.key)} />)}
+          {reply && !busy ? <Answer reply={reply} now={now} tasks={tasks} listed={listed} /> : null}
+          {fresh ? <Examples onTry={setText} /> : null}
+          {day.open.length || day.done.length ? (
+            <View>
+              {day.open.map((x) => <Line key={x.id} task={x} now={now} meta="time" onOpen={() => open(x)} />)}
+              {day.done.map((x) => <Line key={x.id} task={x} now={now} meta="time" onOpen={() => open(x)} />)}
+            </View>
+          ) : null}
+          {day.earlier.length ? (
+            <Part title={t('today.earlier', { n: formatNumber(day.earlier.length, language) })} more={day.earlier.length > SHOWN ? () => all('overdue') : undefined} n={day.earlier.length}>
+              {day.earlier.slice(0, SHOWN).map((x) => <Line key={x.id} task={x} now={now} meta="day" onOpen={() => open(x)} />)}
+            </Part>
+          ) : null}
+          {day.noDay.length ? (
+            <Part title={t('today.noDay')} more={day.noDay.length > SHOWN ? () => all('nodate') : undefined} n={day.noDay.length}>
+              {day.noDay.slice(0, SHOWN).map((x) => <Line key={x.id} task={x} now={now} meta="none" onOpen={() => open(x)} />)}
+            </Part>
+          ) : null}
+          {tasks.length ? <Tap testID="all-tasks" onPress={() => router.navigate('/tasks')} accessibilityRole="link" accessibilityLabel={t('today.allTasks')} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }}><T kind="strong" color="accentInk" style={{ fontWeight: '600' }}>{t('today.allTasks')}</T></Tap> : null}
+        </Center>
+      </ScrollView>
+      {undo ? <UndoBar reply={undo} onUndo={() => { setSent(t('undo')); setNote(null); void takeBack(); }} /> : null}
+      <Composer value={text} onChange={setText} onSend={() => submit(text)} busy={busy} />
     </KeyboardAvoidingView>
   );
 }
 
-function Welcome({ name, now, onPick, onTry }: { name: string; now: Date; onPick: (text: string) => void; onTry: (text: string) => void }) {
-  const { t, language } = useApp();
-  const { c, dark } = useTheme();
-  const router = useRouter();
-  const client = useData();
-  const s = client.tasks.getDailySummary(now);
-  const cards: [string, number, keyof Colors, string][] = [['sum.today', s.dueToday, 'text', 'today'], ['sum.overdue', s.overdue, s.overdue ? 'dangerInk' : 'text', 'overdue'], ['sum.open', s.pending, 'text', 'any']];
-  const tasks = client.tasks.getTasks();
-  const any = tasks.length > 0;
-  // With tasks on the list: how to report on them. These only fill the message box, so nothing happens before "send".
-  const [first, second] = tasks.filter((x) => x.status === 'pending' && x.title.length <= 28);
-  const examples: [string, string, (text: string) => void][] = first
-    ? [['done', t('ex.done', { title: first.title }), onTry], ['doing', t('ex.doing', { title: (second || first).title }), onTry], ['3', t('ex.3'), onPick]]
-    : ['1', '2', '3'].map((n) => [n, t(`ex.${n}`), onPick]);
+/** JustTell speaking: the blue panel at the top. */
+function Hero({ date, buttons, said, headline }: { date: string; buttons: ReactNode; said: string; headline: string }) {
+  const { c, font, tall } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1 }}>
-      <Center style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 16, gap: 28 }}>
-        <View style={{ gap: 6 }}>
-          <T kind="hero" color="muted">{t('chat.hello', { name: name.split(' ')[0] || name })}</T>
-          <T kind="hero" accessibilityRole="header">{t('chat.intro')}</T>
-        </View>
-        {any ? (
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {cards.map(([key, n, color, filter]) => (
-              <Tap key={key} testID={key} accessibilityLabel={`${t(key)}: ${n}`} onPress={() => router.navigate({ pathname: '/tasks', params: { filter, at: String(Date.now()) } })} style={{ flex: 1, backgroundColor: dark ? c.surface : c.sunken, borderRadius: radius.l, padding: 14, gap: 2 }}>
-                <T kind="title" color={color}>{formatNumber(n, language)}</T>
-                <T kind="small" color="muted">{t(key)}</T>
-              </Tap>
-            ))}
-          </View>
-        ) : null}
-        <View style={{ gap: 10, alignItems: 'flex-start' }}>
-          {examples.map(([key, text, pick]) => <Tap key={key} testID={`example-${key}`} onPress={() => pick(text)} accessibilityLabel={text} style={{ borderWidth: 1, borderColor: c.borderStrong, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44, justifyContent: 'center' }}><T style={{ fontSize: 15 }} color="text2">{text}</T></Tap>)}
-        </View>
-      </Center>
-    </ScrollView>
-  );
-}
-
-function Bubble({ message: m, now, onUndo }: { message: Message; now: Date; onUndo?: () => void }) {
-  const { t } = useApp();
-  const { c } = useTheme();
-  const client = useData();
-  const web = Platform.OS === 'web';
-  // Each message is laid out in its own language's direction.
-  const side = isRTL(m.lang) || /^[^\p{L}]*[\u0590-\u08ff]/u.test(m.text);
-  const direction = web ? { dir: side ? 'rtl' : 'ltr' } : {};
-  const aligned = web ? { textAlign: side ? ('right' as const) : ('left' as const) } : { writingDirection: side ? ('rtl' as const) : ('ltr' as const), textAlign: 'auto' as const };
-  if (m.role === 'user') {
-    return <View style={{ alignSelf: 'flex-end', maxWidth: '84%', backgroundColor: c.accent, borderRadius: 20, borderBottomEndRadius: 6, paddingHorizontal: 15, paddingVertical: 9 }}><T selectable {...direction} style={[{ color: c.onAccent }, aligned]}>{m.text}</T></View>;
-  }
-  return (
-    <View testID="reply" style={{ gap: 10 }}>
-      <T selectable {...direction} style={[{ paddingHorizontal: 4 }, aligned]}>{m.text}</T>
-      {m.log.length ? <LogCard log={m.log} now={now} /> : null}
-      {m.queries.map((q, i) => <Results key={i} ids={q.ids} total={q.total} filter={q.filter} now={now} tasks={client.tasks.getTasks()} />)}
-      {onUndo ? (
-        <Tap testID="undo" onPress={onUndo} accessibilityLabel={t('undo')} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 44, paddingHorizontal: 4 }}>
-          <Icon name="undo" size={15} color={c.accentInk} stroke={2.2} />
-          <T kind="label" color="accentInk">{t('undo')}</T>
-        </Tap>
-      ) : null}
+    <View style={{ width: '100%', maxWidth: 680, alignSelf: 'center', backgroundColor: c.hero, paddingTop: insets.top + 6, paddingBottom: 24, paddingHorizontal: 22, borderBottomStartRadius: 28, borderBottomEndRadius: 28, gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <T style={[{ flex: 1, fontSize: 15, color: c.onHeroSoft }, font(500)]} numberOfLines={1}>{date}</T>
+        {buttons}
+      </View>
+      {said ? <T testID="you-said" style={{ fontSize: 15, color: c.onHeroSoft }} numberOfLines={3}>{said}</T> : null}
+      <T testID="headline" accessibilityRole="header" accessibilityLiveRegion="polite" style={[{ fontSize: 27, lineHeight: Math.round(34 * tall), letterSpacing: tall > 1 ? 0 : -0.5, color: c.onHero }, font(600)]}>{headline}</T>
     </View>
   );
 }
 
-const Card = ({ children }: { children: React.ReactNode }) => { const { c } = useTheme(); return <View style={{ backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius.l, overflow: 'hidden' }}>{children}</View>; };
-
-/** What the assistant did. Tasks that still exist are shown as they are now. */
-function LogCard({ log, now }: { log: ActionLog[]; now: Date }) {
+/** The same screen without AI: a plain title, and a note that says so. An answer takes the note's place. */
+function Plain({ date, buttons, said, line }: { date: string; buttons: ReactNode; said: string; line: string }) {
   const { t } = useApp();
-  const { c } = useTheme();
-  const router = useRouter();
-  const { tasks } = useData();
-  const [all, setAll] = useState(false);
-  const last = log.filter((a, i) => log.findIndex((b, j) => j > i && b.taskId === a.taskId) === -1);
+  const { c, font, tall } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
-    <Card>
-      {(all ? last : last.slice(0, SHOWN)).map((a, i) => {
-        const task = a.type === 'DELETED' ? null : tasks.getTask(a.taskId);
-        const [icon, color] = LOG[a.type] || LOG.UPDATED;
-        // What was changed: "In progress", "Friday". A new task shows that itself.
-        const what = a.type === 'UPDATED' ? [...new Set(log.filter((b) => b.taskId === a.taskId && b.type === 'UPDATED' && b.detail).map((b) => b.detail))].join(' · ') : '';
-        return (
-          <View key={`${a.taskId}${i}`} style={i ? { borderTopWidth: 1, borderTopColor: c.border } : null}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingTop: 10 }}>
-              <Icon name={icon} size={13} color={c[color]} stroke={2.4} />
-              <T kind="caption" color={color}>{t(`log.${a.type}`)}</T>
-              {what ? <T kind="caption" color="text2" numberOfLines={1} style={{ flexShrink: 1 }}>{what}</T> : null}
-            </View>
-            {task ? <TaskRow task={task} now={now} last onOpen={() => router.push({ pathname: '/task', params: { id: task.id } })} />
-              : <T color="muted" style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12, fontSize: 15.5, textDecorationLine: 'line-through' }}>{a.title}</T>}
-          </View>
-        );
-      })}
-      {!all && last.length > SHOWN ? <ShowAll n={last.length} onPress={() => setAll(true)} /> : null}
-    </Card>
+    <Center style={{ paddingTop: insets.top + 6, paddingHorizontal: 22, paddingBottom: 2, gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <View style={{ flex: 1 }}>
+          <T accessibilityRole="header" style={[{ fontSize: 27, lineHeight: Math.round(34 * tall), letterSpacing: tall > 1 ? 0 : -0.5 }, font(600)]}>{t('tab.today')}</T>
+          <T kind="label" color="muted" numberOfLines={1}>{date}</T>
+        </View>
+        {buttons}
+      </View>
+      <View testID="basic-note" style={{ backgroundColor: c.surface2, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, gap: 4 }}>
+        {line ? (
+          <>
+            {said ? <T testID="you-said" kind="label" color="muted" numberOfLines={3}>{said}</T> : null}
+            <T testID="headline" accessibilityLiveRegion="polite" kind="strong">{line}</T>
+          </>
+        ) : (
+          <>
+            <T kind="strong" style={{ fontWeight: '600' }}>{t('today.basic')}</T>
+            <T color="text2" style={{ fontSize: 15 }}>{t('today.basicHint')}</T>
+          </>
+        )}
+      </View>
+    </Center>
   );
 }
 
-const SHOWN = 6;
-
-function ShowAll({ n, onPress }: { n: number; onPress: () => void }) {
-  const { t } = useApp();
-  const { c } = useTheme();
-  return <Tap accessibilityLabel={t('chat.showAll', { n })} onPress={onPress} style={{ borderTopWidth: 1, borderTopColor: c.border, minHeight: 46, alignItems: 'center', justifyContent: 'center' }}><T kind="label" color="accentInk">{t('chat.showAll', { n })}</T></Tap>;
-}
-
-function Results({ ids, total, filter, now, tasks }: { ids: string[]; total: number; filter: string; now: Date; tasks: Task[] }) {
-  const router = useRouter();
-  const byId = new Map(tasks.map((x) => [x.id, x]));
-  const found = ids.map((id) => byId.get(id)).filter((x): x is Task => Boolean(x));
-  if (!found.length) return null;
+/** What an answer found or changed: the tasks themselves, as they are now. Left out when the lists below already show them. */
+function Answer({ reply, now, tasks, listed }: { reply: Message; now: Date; tasks: Task[]; listed: Set<string> }) {
+  const here = new Set(tasks.map((x) => x.id));
+  const elsewhere = (id: string) => here.has(id) && !listed.has(id);
+  const log = reply.log.some((a) => a.type !== 'DELETED' && elsewhere(a.taskId));
+  const queries = reply.queries.filter((q) => q.ids.some(elsewhere));
+  if (!log && !queries.length) return null;
   return (
-    <Card>
-      {found.slice(0, SHOWN).map((task, i) => <TaskRow key={task.id} task={task} now={now} last={i === Math.min(found.length, SHOWN) - 1} onOpen={() => router.push({ pathname: '/task', params: { id: task.id } })} />)}
-      {total > SHOWN ? <ShowAll n={total} onPress={() => router.navigate({ pathname: '/tasks', params: { filter: FILTERS[filter] || 'any', at: String(Date.now()) } })} /> : null}
-    </Card>
+    <View testID="answer" style={{ gap: 10 }}>
+      {log ? <LogCard log={reply.log} now={now} /> : null}
+      {queries.map((q, i) => <Results key={i} ids={q.ids} total={q.total} filter={q.filter} now={now} tasks={tasks} />)}
+    </View>
   );
 }
 
-function Thinking() {
-  const { t } = useApp();
-  return <View style={{ paddingHorizontal: 4, paddingTop: 14 }}><T color="muted" accessibilityLiveRegion="polite">{t('chat.thinking')}</T></View>;
+/** A suggestion from the person's own tasks. One main answer, and a way to say no. */
+function Offer({ notice: n, now, act, decline }: { notice: Notice; now: Date; act: (actions: Action[], say?: string) => void; decline: () => void }) {
+  const { t, language } = useApp();
+  const { c, font } = useTheme();
+  const waiting = n.kind === 'waiting';
+  const yes = () => (waiting ? act([{ do: 'done', id: n.taskId }])
+    : act([n.taskId ? { do: 'repeat', id: n.taskId, repeat: n.repeat, date: n.date } : { do: 'add', title: n.title, date: n.date, time: n.time, repeat: n.repeat }]));
+  const no = () => (waiting ? act([{ do: 'move', id: n.taskId, date: toDateKey(addDays(now, 1)) }], t('notice.waitingLater')) : decline());
+  const pill = { minHeight: 48, borderRadius: 24, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' } as const;
+  return (
+    <View testID={`offer-${n.kind}`} style={{ backgroundColor: c.accentSoft, borderRadius: 22, padding: 16, gap: 12 }}>
+      {waiting ? <T kind="strong">{t('notice.waiting', { title: n.title })}</T> : (
+        <View style={{ gap: 3 }}>
+          <T kind="strong" style={font(600)} numberOfLines={2}>{n.title}</T>
+          {/* Dotted: this is the assistant's guess. */}
+          <T style={[{ fontSize: 15, color: c.accentInk, textDecorationLine: 'underline', textDecorationStyle: 'dotted' }, font(500)]}>{repeatLabel({ ...n.repeat, start: n.date }, language)}</T>
+          <T color="text2" style={{ fontSize: 15, paddingTop: 3 }}>{t('notice.repeat')}</T>
+        </View>
+      )}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Tap testID="offer-yes" onPress={yes} accessibilityLabel={t(waiting ? 'notice.waitingYes' : 'notice.repeatYes')} style={[pill, { flex: 1, backgroundColor: c.accent }]}><T kind="strong" center style={[{ color: c.onAccent }, font(600)]}>{t(waiting ? 'notice.waitingYes' : 'notice.repeatYes')}</T></Tap>
+        <Tap testID="offer-no" onPress={no} accessibilityLabel={t(waiting ? 'notice.waitingNo' : 'notice.notNow')} style={[pill, { backgroundColor: c.surface }]}><T kind="strong" center color="accentInk" style={font(600)}>{t(waiting ? 'notice.waitingNo' : 'notice.notNow')}</T></Tap>
+      </View>
+    </View>
+  );
 }
 
-function Composer({ value, onChange, onSend, busy }: { value: string; onChange: (v: string) => void; onSend: () => void; busy: boolean }) {
-  const { t } = useApp();
-  const { c, font, align, rtl } = useTheme();
-  const [focus, setFocus] = useState(false);
-  const [height, setHeight] = useState(24);
-  useEffect(() => { if (!value) setHeight(24); }, [value]);
-  // On a keyboard, Enter sends and Shift+Enter starts a new line.
-  const key = (e: TextInputKeyPressEvent) => {
-    const native = e.nativeEvent as unknown as KeyboardEvent;
-    if (Platform.OS === 'web' && native.key === 'Enter' && !native.shiftKey && !native.isComposing) { e.preventDefault(); onSend(); }
-  };
-  const ready = Boolean(value.trim()) && !busy;
+/** A group under a small heading, with the way to the rest of it. */
+function Part({ title, children, more, n }: { title: string; children: ReactNode; more?: () => void; n: number }) {
+  const { t, language } = useApp();
   return (
-    <Center style={{ paddingHorizontal: 14, paddingTop: 6, paddingBottom: 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, borderRadius: 26, borderWidth: 1.5, borderColor: focus ? c.accent : c.borderStrong, backgroundColor: c.surface, paddingStart: 18, paddingEnd: 5, paddingVertical: 5 }}>
-        <TextInput testID="message" {...hintDirection(rtl, value)} value={value} onChangeText={onChange} onKeyPress={key} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} onContentSizeChange={(e) => setHeight(Math.min(120, Math.max(24, e.nativeEvent.contentSize.height)))}
-          placeholder={t('chat.placeholder')} accessibilityLabel={t('chat.placeholder')} placeholderTextColor={c.faint} selectionColor={c.accent} multiline maxLength={MAX_MESSAGE} maxFontSizeMultiplier={1.5} submitBehavior={Platform.OS === 'web' ? undefined : 'submit'} returnKeyType="send" onSubmitEditing={Platform.OS === 'web' ? undefined : onSend}
-          style={[{ flex: 1, fontSize: 16, lineHeight: 22, color: c.text, textAlign: align, paddingTop: 9, paddingBottom: 9, maxHeight: 130 }, Platform.OS === 'web' ? ({ height: value ? height : 40, outlineStyle: 'none', resize: 'none' } as object) : { minHeight: 40 }, font(400)]} />
-        <Tap testID="send" onPress={onSend} disabled={!ready} accessibilityLabel={t('chat.send')} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: ready ? c.accent : c.surface3, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="up" size={20} color={ready ? c.onAccent : c.muted} stroke={2.4} />
-        </Tap>
+    <View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 36, paddingHorizontal: 10 }}>
+        <T kind="label" color="text2" accessibilityRole="header" style={{ flex: 1, fontSize: 15, fontWeight: '600' }}>{title}</T>
+        {more ? <Tap onPress={more} accessibilityRole="link" accessibilityLabel={t('chat.showAll', { n: formatNumber(n, language) })} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 }}><T kind="label" color="accentInk">{t('chat.showAll', { n: formatNumber(n, language) })}</T></Tap> : null}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+/** One task: a tick, its title, and one quiet line. Dotted means the assistant guessed that part. */
+function Line({ task, now, meta, onOpen }: { task: Task; now: Date; meta: 'time' | 'day' | 'none'; onOpen: () => void }) {
+  const { language } = useApp();
+  const { c, font } = useTheme();
+  const { toggle } = useTaskActions();
+  const done = task.status === 'completed';
+  const when = meta === 'time' ? (task.dueTime ? formatTime(task.dueTime) : '') : meta === 'day' && task.dueDate ? capital(relativeDayLabel(task.dueDate, now), language) : '';
+  const guessed = !done && task.guessed.includes(meta === 'time' ? 'time' : 'date') && Boolean(when);
+  const again = task.repeat && !done ? repeatLabel(task.repeat, language) : '';
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.border }}>
+      <CheckCircle task={task} onPress={() => toggle(task)} />
+      <Tap testID={`task-${task.title}`} onPress={onOpen} accessibilityLabel={[task.title, when, again].filter(Boolean).join(', ')} style={{ flex: 1, minHeight: 60, justifyContent: 'center', paddingVertical: 8, paddingEnd: 8, gap: 1 }}>
+        <T style={[font(500), done && { textDecorationLine: 'line-through' }]} color={done ? 'muted' : 'text'} numberOfLines={2}>{task.title}</T>
+        {when || again ? (
+          <T style={{ fontSize: 14.5 }} color="muted" numberOfLines={1}>
+            {when ? <T style={[{ fontSize: 14.5 }, guessed && { textDecorationLine: 'underline', textDecorationStyle: 'dotted', textDecorationColor: c.accent }]} color="muted">{when}</T> : null}
+            {when && again ? ' · ' : ''}{again}
+          </T>
+        ) : null}
+      </Tap>
+    </View>
+  );
+}
+
+/** For someone with no tasks yet: ways to say it. They only fill the message box. */
+function Examples({ onTry }: { onTry: (text: string) => void }) {
+  const { t } = useApp();
+  const { c } = useTheme();
+  return (
+    <View style={{ gap: 10, alignItems: 'flex-start', paddingTop: 4 }}>
+      {['1', '2', '3'].map((n) => <Tap key={n} testID={`example-${n}`} onPress={() => onTry(t(`ex.${n}`))} accessibilityLabel={t(`ex.${n}`)} style={{ borderWidth: 1, borderColor: c.borderStrong, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44, justifyContent: 'center' }}><T style={{ fontSize: 15 }} color="text2">{t(`ex.${n}`)}</T></Tap>)}
+    </View>
+  );
+}
+
+/** What was just changed, and the way to take it back. */
+function UndoBar({ reply, onUndo }: { reply: Message; onUndo: () => void }) {
+  const { t } = useApp();
+  const { c, font } = useTheme();
+  const first = reply.log[0];
+  const more = new Set(reply.log.map((a) => a.taskId)).size - 1;
+  const text = first ? `${t(`log.${first.type}`)}: ${first.title}${more > 0 ? ` +${more}` : ''}` : reply.text;
+  return (
+    <Center style={{ paddingHorizontal: 16, paddingBottom: 2 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, backgroundColor: c.invert, borderRadius: 16, paddingStart: 16, paddingEnd: 6 }}>
+        <T style={{ flex: 1, fontSize: 15, color: c.onInvert, paddingVertical: 8 }} numberOfLines={1}>{text}</T>
+        <Tap testID="undo" onPress={onUndo} accessibilityLabel={t('undo')} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}><T style={[{ fontSize: 15, color: c.onInvert, textDecorationLine: 'underline' }, font(600)]}>{t('undo')}</T></Tap>
       </View>
     </Center>
   );

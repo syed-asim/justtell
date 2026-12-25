@@ -52,7 +52,7 @@ export default function TasksScreen() {
   const filtered = filter.type !== 'any' || Boolean(category) || Boolean(query);
   const reset = () => { setFilter({ type: 'any' }); setCategory(''); setSearch(null); };
   const open = (task: Task) => router.push({ pathname: '/task', params: { id: task.id } });
-  const add = () => router.push({ pathname: '/task', params: {
+  const add = () => router.push({ pathname: '/task-form', params: {
     ...(filter.type === 'today' ? { date: todayKey(now) } : filter.type === 'tomorrow' ? { date: todayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) } : {}),
     ...(category && category !== engine.NO_CATEGORY ? { category } : {}), ...(layout === 'board' && active && active.stage.id !== 'done' ? { stage: active.stage.id } : {}),
   } });

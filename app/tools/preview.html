@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JustTell app preview</title>
-<meta name="claude:search" content="A working preview of JustTell, a phone app that turns what you write into to-do tasks. Sign in with any address, type a task in one of 12 languages, switch the connection off and on, and open a second phone to watch both stay in step. Shows the app in a phone frame on a blue ground. Also known as a to-do list, task manager or reminder app demo.">
+<meta name="claude:search" content="A working preview of JustTell, a phone app that turns what you write into to-do tasks. Sign in with any address, type a task in one of 12 languages, open it as a sentence and change a part, see what was changed with Undo, switch the connection off and on, and open a second phone to watch both stay in step. Shows the app in a phone frame on a blue ground. Also known as a to-do list, task manager or reminder app demo.">
 <style>
 @font-face{font-family:Inter;font-weight:400;src:url(app/fonts/Inter_400Regular.ttf)}
 @font-face{font-family:Inter;font-weight:600;src:url(app/fonts/Inter_600SemiBold.ttf)}
@@ -51,15 +51,16 @@ iframe{display:block;width:100%;height:100%;border:0;border-radius:42px;backgrou
     <p class="lead">Say what you need to do. It becomes a task.</p>
     <ol>
       <li>Sign in with any email address or phone number. Nothing is sent: the code appears on the screen.</li>
-      <li>Write “Call Ana tomorrow at 5pm”, or the same in Urdu, Hindi, Arabic, Spanish and seven other languages.</li>
-      <li>Switch the phone offline, change some tasks, then go back online.</li>
-      <li>Open a second phone, sign in with the same address, and watch both stay in step.</li>
+      <li>Write “dentist tomorrow 3pm”, then “no, 4pm”. Urdu, Hindi, Arabic, Spanish and seven other languages work too.</li>
+      <li>Tap a task. It opens as a sentence: tap a blue part to change it.</li>
+      <li>The clock at the top lists what was changed and why, with Undo.</li>
+      <li>Switch the phone offline for the plain look, or open a second phone and watch both stay in step.</li>
     </ol>
     <div class="tools">
       <button id="second" class="main" type="button">Open a second phone</button>
       <button id="reset" type="button">Start over</button>
     </div>
-    <p class="note">This preview keeps everything in this browser. Reminders and alarms only ring in the installed app.</p>
+    <p class="note">This preview keeps everything in this browser and reads messages with its built-in rules: no AI model is connected. Reminders and alarms only ring in the installed app.</p>
   </section>
   <section class="phones" id="phones" aria-label="The app"></section>
 </main>

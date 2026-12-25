@@ -9,7 +9,7 @@ import { radius, useTheme } from './theme';
 
 interface Question { title: string; body?: string; confirm: string; cancel?: string; danger?: boolean }
 interface Notice { text: string; action?: { label: string; run: () => void } }
-interface Overlay { ask(q: Question): Promise<boolean>; notify(n: Notice): void }
+interface Overlay { ask(q: Question): Promise<boolean>; notify(n: Notice): void; /** Shows notices this much higher, for a screen with a message box at the bottom. */ lift(px: number): void }
 
 const Context = createContext<Overlay | null>(null);
 export const useOverlay = (): Overlay => { const v = useContext(Context); if (!v) throw new Error('useOverlay outside its provider'); return v; };
@@ -77,6 +77,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const [question, setQuestion] = useState<Question | null>(null);
   const [notice, setNotice] = useState<(Notice & { n: number }) | null>(null);
+  const [raised, lift] = useState(0);
   const answer = useRef<((yes: boolean) => void) | null>(null);
   const counter = useRef(0);
   const fade = useRef(new Animated.Value(0)).current;
@@ -92,12 +93,12 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [notice, fade]);
 
-  const value = useMemo(() => ({ ask, notify }), [ask, notify]);
+  const value = useMemo(() => ({ ask, notify, lift }), [ask, notify]);
   return (
     <Context.Provider value={value}>
       {children}
       {notice ? (
-        <Animated.View pointerEvents="box-none" style={{ position: 'absolute', start: 0, end: 0, bottom: insets.bottom + 72, paddingHorizontal: 16, alignItems: 'center', opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }] }}>
+        <Animated.View pointerEvents="box-none" style={{ position: 'absolute', start: 0, end: 0, bottom: insets.bottom + 72 + raised, paddingHorizontal: 16, alignItems: 'center', opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }] }}>
           <View accessibilityRole="alert" style={{ maxWidth: 440, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: c.invert, borderRadius: 14, paddingStart: 16, paddingEnd: notice.action ? 6 : 16, minHeight: 48, boxShadow: `0 6px 24px ${c.shadow}` }}>
             <T kind="label" style={{ color: c.onInvert, flexShrink: 1, paddingVertical: 10 }} numberOfLines={2}>{notice.text}</T>
             {notice.action ? (

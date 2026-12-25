@@ -55,6 +55,24 @@ function follow(steps, { kind, rid, was = {} }, at) {
   }
 }
 
+/** Whether a step can still be taken back: something it made or set is still as it left it. Mirrors `undo` below. */
+function alive(replica, step) {
+  for (const { kind, rid, at, made, set = {}, now: later = {} } of Array.isArray(step?.changes) ? step.changes : []) {
+    const record = ['task', 'stage', 'settings'].includes(kind) ? replica.record(kind, rid) : null;
+    if (!record) continue;
+    if (made ? !isDeleted(record) && !Object.entries(record.times).some(([g, time]) => time > at && later[g] !== time) : Object.keys(set).some((g) => record.times[g] === (later[g] ?? at))) return true;
+  }
+  return false;
+}
+
+/** The steps without the newest ones that were overtaken by later changes: what is left ends with one "undo" can take back. */
+export function liveUndo(context, replica) {
+  const steps = Array.isArray(context?.undo) ? context.undo : [];
+  let n = steps.length;
+  while (n && !alive(replica, steps[n - 1])) n--;
+  return steps.slice(0, n);
+}
+
 /** Takes the last step back, leaving alone what was changed again by hand or on another device. */
 function undo(replica, steps) {
   const { engine } = replica;
@@ -163,7 +181,10 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
   }
 }
 
-/** The reply whose changes "undo" would take back now, or null. */
-export const undoableReply = (context) => context?.undo?.at(-1)?.reply || null;
+/**
+ * The reply whose changes "undo" would take back now, or null. With a `replica`: the newest
+ * one that still can be taken back, which is what an Undo button next to a reply needs.
+ */
+export const undoableReply = (context, replica = null) => (replica ? liveUndo(context, replica) : context?.undo)?.at(-1)?.reply || null;
 
 export const userMessage = (text, lang, createdAt) => ({ role: 'user', text, lang, createdAt, replyTo: null, log: [], queries: [] });

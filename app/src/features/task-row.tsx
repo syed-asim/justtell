@@ -64,7 +64,7 @@ export function TaskRow({ task, now, onOpen, onMove, grouped, last, showStage }:
   const stage = showStage && task.stage !== 'todo' && task.stage !== 'done' ? client.tasks.getStage(task.stage) : null;
   const alarm = !done && task.reminderEnabled && task.alarmSound;
   const meta = [
-    due ? <Meta key="due" icon={late ? 'clock' : undefined} text={due} color={late ? 'dangerInk' : task.dueDate === todayKey(now) && !done ? 'accentInk' : 'muted'} /> : null,
+    due ? <Meta key="due" icon={late ? 'clock' : undefined} text={due} color={late ? 'text2' : task.dueDate === todayKey(now) && !done ? 'accentInk' : 'muted'} /> : null,
     task.priority === 'high' && !done ? <Meta key="high" icon="flag" text={t('priority.high')} color="dangerInk" /> : null,
     task.repeat && !done ? <Meta key="repeat" icon="repeat" text={repeatLabel(task.repeat, language, { short: true })} /> : null,
     alarm ? <Meta key="alarm" icon="alarm" /> : null,

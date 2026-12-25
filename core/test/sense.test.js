@@ -320,6 +320,38 @@ test('on the phone: an accepted suggestion is saved, synced and undoable; “Not
   assert.equal(a.act([{ do: 'delete', id: 'nope' }]), null);
 });
 
+test('the Undo button passes over what was changed again by hand, and takes back the step before', async () => {
+  const server = createFakeServer();
+  for (const online of [true, false]) {
+    const c = createClient({ storage: memoryStorage(), api: server.api, autoSync: false, timeZone: () => 'UTC' });
+    await c.init(online ? 'u2' : 'u3');
+    if (!online) c.setOnline(false);
+    const first = await c.sendMessage('dentist tomorrow 3pm');
+    const second = await c.sendMessage('buy bread');
+    assert.equal(c.undoable(), second.id);
+    // Changed by hand afterwards: taking "buy bread" back would throw that away, so it is no longer offered.
+    const bread = c.tasks.getTasks().find((t) => t.title === 'Buy bread');
+    c.tasks.updateTask(bread.id, { dueDate: '2026-03-20' });
+    assert.equal(c.undoable(), first.id);
+    const reply = await c.undo();
+    assert.deepEqual(reply.log.map((e) => [e.type, e.title]), [['DELETED', 'Dentist']]);
+    assert.deepEqual(c.tasks.getTasks().map((t) => t.title), ['Buy bread']);
+    assert.equal(c.undoable(), null);
+    // Nothing left: the button's message says so and changes nothing.
+    assert.deepEqual((await c.undo()).log, []);
+    assert.deepEqual(c.tasks.getTasks().map((t) => t.title), ['Buy bread']);
+  }
+});
+
+test('typed “undo” still means the last thing only', async () => {
+  const c = createClient({ storage: memoryStorage(), api: createFakeServer().api, autoSync: false, timeZone: () => 'UTC' });
+  await c.init('u4');
+  await c.sendMessage('dentist tomorrow 3pm'); await c.sendMessage('buy bread');
+  c.tasks.updateTask(c.tasks.getTasks().find((t) => t.title === 'Buy bread').id, { dueDate: '2026-03-20' });
+  assert.deepEqual((await c.sendMessage('undo')).log, []);
+  assert.equal(c.tasks.getTasks().length, 2);
+});
+
 test('counted texts use the right plural in every language', () => {
   for (const lang of LANGUAGES) for (const n of [1, 2, 3, 5, 11, 21]) assert.ok(!/[{}]|undefined/.test(plural(lang, 'today.count', n)), `${lang} ${n}`);
   assert.equal(plural('en', 'today.count', 1), '1 thing today.');

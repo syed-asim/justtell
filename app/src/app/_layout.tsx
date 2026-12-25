@@ -47,7 +47,10 @@ function Screens() {
         <Stack.Protected guard={inside}>
           <Stack.Screen name="(tabs)" />
           {/* Not a system modal: iPhones can't show our own questions on top of one. */}
-          <Stack.Screen name="task" options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="task" />
+          <Stack.Screen name="task-form" options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="conversation" />
+          <Stack.Screen name="did" />
           <Stack.Screen name="stages" />
         </Stack.Protected>
         <Stack.Protected guard={!inside && phase !== 'needsName'}>

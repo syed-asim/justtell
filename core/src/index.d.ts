@@ -66,6 +66,8 @@ export interface Client {
   settings(): Settings; setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void; messages(): Message[]; clearChat(): void;
   /** The id of the reply whose changes the message "undo" would take back, or null. */
   undoable(): string | null;
+  /** The Undo button: takes that reply's changes back, as a message would. Steps changed again by hand since are passed over. */
+  undo(): Promise<Message | null>;
   /** Carries out actions from the fixed list (a suggestion the person accepted). The reply lands in the messages, and "undo" takes it back. */
   act(actions: Action[]): Message | null;
   /** What there is to offer right now, from the person's own tasks. Often nothing. */
@@ -105,7 +107,7 @@ export function userMessage(text: string, lang: string, createdAt: string): Omit
 export const MAX_MESSAGE: number;
 /** Characters of JSON in a context. */
 export const MAX_CONTEXT: number;
-export function undoableReply(context: Context): string | null;
+export function undoableReply(context: Context, replica?: Replica | null): string | null;
 
 export function checkOp(op: unknown): Op;
 export function mergeOp(record: DataRecord | null | undefined, op: Op): DataRecord;

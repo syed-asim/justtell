@@ -50,7 +50,8 @@ export function createPreviewBackend(getToken: () => string | null): Api {
   });
 
   return {
-    config: () => request(() => ({ google: false, email: true, phone: true, dev: true })),
+    // `ai` only picks the look here: messages are read by the rules, in the page. Offline shows the plain look.
+    config: () => request(() => ({ google: false, email: true, phone: true, dev: true, ai: true })),
     startCode: (to) => request((w, save) => {
       const text = to.trim().toLowerCase();
       const phone = text.replace(/[\s().-]/g, '');

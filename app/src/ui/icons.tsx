@@ -15,6 +15,8 @@ import CloudOff from 'lucide-react-native/icons/cloud-off';
 import Columns3 from 'lucide-react-native/icons/columns-3';
 import Flag from 'lucide-react-native/icons/flag';
 import Globe from 'lucide-react-native/icons/globe';
+import History from 'lucide-react-native/icons/history';
+import House from 'lucide-react-native/icons/house';
 import ListIcon from 'lucide-react-native/icons/list';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
@@ -35,7 +37,7 @@ import { useApp } from '../state/app';
 
 const ICONS = {
   alarm: AlarmClock, down: ArrowDown, back: ArrowLeft, forward: ArrowRight, up: ArrowUp, bell: Bell, calendar: CalendarIcon, check: Check, expand: ChevronDown, previous: ChevronLeft, next: ChevronRight, clock: Clock,
-  offline: CloudOff, board: Columns3, flag: Flag, globe: Globe, list: ListIcon, tasks: ListChecks, chat: MessageCircle, minus: Minus, move: MoveRight, edit: Pencil, plus: Plus, sync: RefreshCw, repeat: RepeatIcon,
+  offline: CloudOff, board: Columns3, flag: Flag, globe: Globe, history: History, home: House, list: ListIcon, tasks: ListChecks, chat: MessageCircle, minus: Minus, move: MoveRight, edit: Pencil, plus: Plus, sync: RefreshCw, repeat: RepeatIcon,
   undo: RotateCcw, search: Search, settings: Settings, notes: StickyNote, tag: Tag, trash: Trash2, close: X,
 };
 export type IconName = keyof typeof ICONS;
