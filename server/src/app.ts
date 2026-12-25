@@ -2,8 +2,8 @@ import cors from '@fastify/cors';
 import Fastify, { type FastifyRequest } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
 import { LANGUAGES, MAX_CONTEXT, MAX_MESSAGE, replyId, type Message } from '@justtell/core';
-import { AiFailure, createInterpreter, type Interpreter } from './ai/index.ts';
-import { answer, safeTimeZone, type Moment } from './assistant.ts';
+import { AiFailure, createInterpreter, fillName, type Answer, type Interpreter } from './ai/index.ts';
+import { answer, planMoment, planOffer, safeTimeZone, type MessageRequest, type Moment } from './assistant.ts';
 import { cleanName, createAuth, type Session } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
@@ -87,32 +87,53 @@ export async function createApp({ db, config, senders = createSenders(config), g
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_MESSAGE) throw new Refused('bad_request');
     if (JSON.stringify(b.context ?? null).length > MAX_CONTEXT) throw new Refused('bad_request');
     const input = { id, text: text.trim(), timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language) };
-    /** One go at answering. With a model at hand and a message the rules didn't understand, nothing is saved yet and the question for the model comes back instead. */
-    const attempt = (actions: unknown[] | null, mayAsk: boolean) => db.tx(async (q) => {
+    /** One go at answering. With a model at hand and a message it could help with, nothing is saved yet and the question for the model comes back instead. */
+    const attempt = (mayAsk: boolean, actions: unknown[] | null = null, propose: MessageRequest['propose'] = null) => db.tx(async (q) => {
       let { rev, rejected } = await applyOps(q, userId, await lockUser(q, userId), b.ops);
       // A phone that didn't get our answer sends the message again: give the same answer.
       const [done] = await q.query<{ data: { body: Omit<Message, 'id'> } }>("SELECT data FROM records WHERE user_id = $1 AND kind = 'message' AND id = $2", [userId, replyId(id)]);
       let reply: Message; let { context } = b;
       if (done) reply = { id: replyId(id), ...done.data.body };
       else {
-        const result = answer({ ...input, context, actions, records: await allRecords(q, userId, { messages: false }) });
+        const result = answer({ ...input, context, actions, propose, records: await allRecords(q, userId, { messages: false }) });
         if (mayAsk && result.moment) return { ask: result.moment };
         ({ rev } = await applyOps(q, userId, rev, result.ops));
         ({ reply, context } = result);
       }
       return { ...(await changesSince(q, userId, rev, b.since, rejected)), reply, context };
     });
-    const first = await attempt(null, Boolean(interpreter));
+    const first = await attempt(Boolean(interpreter));
     if (!first.ask) return first;
     // The model is asked outside the transaction, so a slow answer holds nothing up. Whatever
     // goes wrong, the rules answer: the person is never left waiting on a model.
-    return attempt(await askModel(req, userId, input.text, input.language, first.ask), false);
+    const got = await askModel(req, userId, input.text, first.ask);
+    if (!got) return attempt(false);
+    // About the whole day ("I'm sick", "plan my day"): offered, not done.
+    if (first.ask.mode !== 'message') return attempt(false, null, { kind: first.ask.mode, say: got.say, actions: got.actions });
+    // Deleting several tasks on a model's reading of one message is shown first as well.
+    const deletes = got.actions.filter((a) => (a as { do?: unknown } | null)?.do === 'delete').length;
+    return deletes > 1 ? attempt(false, null, { kind: 'changes', actions: got.actions }) : attempt(false, got.actions);
   });
 
-  async function askModel(req: FastifyRequest, userId: string, text: string, language: string, moment: Moment): Promise<unknown[] | null> {
+  // A plan for today that nobody typed a message for (the app asks once, in the morning).
+  // Nothing is stored or changed here: the answer is a proposal for the phone to show.
+  app.post('/v1/plan', async (req) => {
+    const { userId } = await signedIn(req);
+    const b = body(req);
+    if (!interpreter) return { offer: null };
+    const day = { timeZone: safeTimeZone(b.timeZone), language: languageOf(b.language), records: await allRecords(db, userId, { messages: false }) };
+    const moment = planMoment(day);
+    const got = moment ? await askModel(req, userId, '', moment) : null;
+    return { offer: got ? planOffer(day, got) : null };
+  });
+
+  async function askModel(req: FastifyRequest, userId: string, text: string, moment: Moment): Promise<Answer | null> {
     try {
       await limit('ai', userId, config.ai?.perDay ?? 300, 86_400);
-      return await interpreter!.interpret({ text, language, ...moment });
+      // The model learns whether there is a name to sign a message with, not the name.
+      const name = (await auth.account(userId))?.name?.trim() || null;
+      const got = await interpreter!.interpret({ text, named: Boolean(name), ...moment });
+      return got && fillName(got, name);
     } catch (error) {
       // The reason only: never the message, the tasks or the key.
       const reason = error instanceof AiFailure ? error.reason : error instanceof Refused ? 'daily limit' : 'error';

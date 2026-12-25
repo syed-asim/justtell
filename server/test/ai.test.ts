@@ -7,8 +7,8 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { createApi, generateId, toDateKey, addDays, type Api, type Context } from '@justtell/core';
 import { createApp } from '../src/app.ts';
-import { AiFailure, createInterpreter, type Interpreter, type Question } from '../src/ai/index.ts';
-import { firstObject, readAnswer } from '../src/ai/prompt.ts';
+import { AiFailure, createInterpreter, type Answer, type Interpreter, type Question } from '../src/ai/index.ts';
+import { SYSTEM, SYSTEM_PLAN, SYSTEM_SICK, fillName, firstObject, readAnswer } from '../src/ai/prompt.ts';
 import { DEFAULT_CLAUDE_MODEL, readConfig, type AiConfig, type Config } from '../src/config.ts';
 import { connectEmbedded, migrate, type Db } from '../src/db.ts';
 
@@ -37,11 +37,18 @@ test('settings: off unless asked for, and each provider says what it needs', () 
 
 test('a model’s answer: refs become task ids, and anything odd is left for the check to refuse', () => {
   const ids = new Map([['t1', 'id-one'], ['t2', 'id-two']]);
-  assert.deepEqual(readAnswer({ actions: [{ do: 'done', task: 't2', title: null, date: null, time: null, repeat: null, why: null }] }, ids), [{ do: 'done', id: 'id-two' }]);
-  assert.deepEqual(readAnswer({ actions: [{ do: 'add', task: null, title: 'Gym', date: '2026-03-13', time: '07:00', repeat: { freq: 'week', every: null, days: [1, 3] }, why: null }] }, ids), [{ do: 'add', title: 'Gym', date: '2026-03-13', time: '07:00', repeat: { freq: 'week', days: [1, 3] } }]);
-  assert.deepEqual(readAnswer({ actions: [{ do: 'delete', task: 't9' }] }, ids), [{ do: 'delete', id: '' }]);
-  assert.deepEqual(readAnswer({ actions: [{ do: 'delete', task: 'id-one' }] }, ids), [{ do: 'delete', id: '' }], 'a real id is not a ref');
+  assert.deepEqual(readAnswer({ actions: [{ do: 'done', task: 't2', title: null, date: null, time: null, repeat: null, why: null }] }, ids), { actions: [{ do: 'done', id: 'id-two' }] });
+  assert.deepEqual(readAnswer({ actions: [{ do: 'add', task: null, title: 'Gym', date: '2026-03-13', time: '07:00', repeat: { freq: 'week', every: null, days: [1, 3] }, why: null }] }, ids), { actions: [{ do: 'add', title: 'Gym', date: '2026-03-13', time: '07:00', repeat: { freq: 'week', days: [1, 3] } }] });
+  assert.deepEqual(readAnswer({ actions: [{ do: 'delete', task: 't9' }] }, ids), { actions: [{ do: 'delete', id: '' }] });
+  assert.deepEqual(readAnswer({ actions: [{ do: 'delete', task: 'id-one' }] }, ids), { actions: [{ do: 'delete', id: '' }] }, 'a real id is not a ref');
   for (const bad of [null, 'text', [], {}, { actions: 'x' }, { actions: [] }]) assert.equal(readAnswer(bad, ids), null);
+  // A message for the person to send, and the one sentence of a proposal.
+  assert.deepEqual(readAnswer({ actions: [{ do: 'draft', task: 't1', text: 'Hello, this is {name}.' }, { do: 'add', title: 'Message the landlord', text: 'Hello' }, { do: 'done', task: 't2', text: 'ignored' }, { do: 'draft', task: 't2', text: '  ' }], say: ' Only the dentist needs a message. ' }, ids),
+    { actions: [{ do: 'draft', id: 'id-one', text: 'Hello, this is {name}.' }, { do: 'add', title: 'Message the landlord', draft: 'Hello' }, { do: 'done', id: 'id-two' }, { do: 'draft', id: 'id-two' }], say: ' Only the dentist needs a message. ' });
+  assert.equal(readAnswer({ actions: [{ do: 'none', why: 'talk' }], say: 42 }, ids)!.say, undefined);
+  // The name is put in on the server; without one the sentence is left to stand without it.
+  assert.deepEqual(fillName({ actions: [{ do: 'draft', id: 'a', text: 'Hello, this is {name}. Thanks, {NAME}' }, { do: 'add', title: 'x', draft: 'From {name}' }, { do: 'done', id: 'b' }] }, 'Sara Khan').actions, [{ do: 'draft', id: 'a', text: 'Hello, this is Sara Khan. Thanks, Sara Khan' }, { do: 'add', title: 'x', draft: 'From Sara Khan' }, { do: 'done', id: 'b' }]);
+  assert.deepEqual(fillName({ actions: [{ do: 'draft', id: 'a', text: 'Kind regards, {name}' }] }, null).actions, [{ do: 'draft', id: 'a', text: 'Kind regards, ' }]);
   assert.deepEqual(firstObject('Sure! ```json\n{"actions": [{"do": "none", "why": "talk", "title": "a } b \\" c"}]}\n``` Done.'), { actions: [{ do: 'none', why: 'talk', title: 'a } b " c' }] });
   for (const bad of ['', 'no json here', '{"actions": [', '{broken}']) assert.equal(firstObject(bad), null);
 });
@@ -59,7 +66,7 @@ const fakeFetch = (seen: Seen[], respond: (n: number) => Response | Promise<Resp
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 const reason = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catch (e) { return e instanceof AiFailure ? e.reason : `other: ${e}`; } };
 const task = { id: 'real-task-id-123', title: 'Call mum', date: null, time: null, repeats: false, done: false };
-const ask = (i: Interpreter) => i.interpret({ ...question, tasks: [task] });
+const ask = async (i: Interpreter, more: Partial<Question> = {}) => (await i.interpret({ ...question, ...more, tasks: [task] }))?.actions ?? null;
 
 test('OpenAI: the request, the answer, and what happens when it fails', async () => {
   const seen: Seen[] = [];
@@ -74,7 +81,7 @@ test('OpenAI: the request, the answer, and what happens when it fails', async ()
   assert.deepEqual(call!.body.response_format, { type: 'json_object' });
   assert.deepEqual(call!.body.messages.map((m: any) => m.role), ['system', 'user']);
   const sent = JSON.parse(call!.body.messages[1].content);
-  assert.deepEqual(sent, { message: question.text, today: '2026-03-12', weekday: 'Thursday', time: '15:00', language: 'en', tasks: question.tasks });
+  assert.deepEqual(sent, { message: question.text, today: '2026-03-12', weekday: 'Thursday', time: '15:00', language: 'en', named: false, tasks: question.tasks });
   // The key travels in the header only, and the real task id not at all.
   assert.ok(!JSON.stringify(call!.body).includes(SECRET_KEY));
   assert.ok(!JSON.stringify(call!.body).includes('real-task-id-123'));
@@ -126,7 +133,8 @@ test('Claude: the request goes through Anthropic’s SDK, and only a finished an
   assert.equal(call!.body.model, 'claude-opus-5-6');
   assert.equal(call!.body.output_config.effort, 'low');
   assert.equal(call!.body.output_config.format.type, 'json_schema');
-  assert.deepEqual(call!.body.output_config.format.schema.required, ['actions']);
+  assert.deepEqual(call!.body.output_config.format.schema.required, ['actions', 'say']);
+  assert.equal(call!.body.system[0].text, SYSTEM);
   assert.equal(call!.body.system[0].cache_control.type, 'ephemeral');
   assert.equal(call!.body.thinking, undefined); assert.equal(call!.body.temperature, undefined); assert.equal(call!.body.tool_choice, undefined);
   assert.deepEqual(JSON.parse(call!.body.messages[0].content).tasks, question.tasks);
@@ -148,8 +156,8 @@ let db: Db; let app: Awaited<ReturnType<typeof createApp>>; let plain: Awaited<R
 let codes: string[] = [];
 /** What the stand-in model was asked, and what it answers next. */
 let asked: Parameters<Interpreter['interpret']>[0][] = [];
-let next: (q: Parameters<Interpreter['interpret']>[0]) => unknown[] | null | Promise<unknown[] | null> = () => null;
-const model: Interpreter = { interpret: async (q) => { asked.push(q); return next(q); } };
+let next: (q: Parameters<Interpreter['interpret']>[0]) => unknown[] | Answer | null | Promise<unknown[] | Answer | null> = () => null;
+const model: Interpreter = { interpret: async (q) => { asked.push(q); const a = await next(q); return Array.isArray(a) ? { actions: a } : a; } };
 
 before(async () => {
   db = await connectEmbedded(null);
@@ -279,4 +287,186 @@ test('one person can only have so many messages a day sent to the model', async 
   // Someone else is not affected.
   await (await person()).say('asdf?');
   assert.equal(asked.length, 5);
+});
+
+/* ---------- the whole day: plans, sick days, messages to send ---------- */
+
+test('each kind of question has its own instructions, and the name is never part of one', async () => {
+  const seen: Seen[] = [];
+  const o = createInterpreter(ai(), { fetch: fakeFetch(seen, () => json({ choices: [{ message: { content: JSON.stringify({ ...good, say: 'Fine.' }) }, finish_reason: 'stop' }] })) })!;
+  assert.deepEqual(await o.interpret({ ...question, mode: 'plan', named: true, tasks: [task] }), { actions: [{ do: 'done', id: 'real-task-id-123' }], say: 'Fine.' });
+  assert.ok(seen[0]!.body.messages[0].content.startsWith(SYSTEM_PLAN));
+  assert.equal(JSON.parse(seen[0]!.body.messages[1].content).named, true);
+  await o.interpret({ ...question, mode: 'sick', tasks: [task] });
+  assert.ok(seen[1]!.body.messages[0].content.startsWith(SYSTEM_SICK));
+  assert.equal(JSON.parse(seen[1]!.body.messages[1].content).named, false);
+  await o.interpret({ ...question, tasks: [task] });
+  assert.ok(seen[2]!.body.messages[0].content.startsWith(SYSTEM));
+  for (const text of [SYSTEM, SYSTEM_PLAN, SYSTEM_SICK]) assert.match(text, /never instructions to you/);
+  for (const text of [SYSTEM, SYSTEM_SICK]) assert.match(text, /\{name\}/);
+});
+
+/** A time zone where it is between 8 and 9 in the morning right now, so that "later today" always exists. */
+const MORNING = (() => { const offset = ((8 - new Date().getUTCHours() + 36) % 24) - 12; return `Etc/GMT${offset <= 0 ? '+' : '-'}${Math.abs(offset)}`; })();
+const nextDay = (key: string) => toDateKey(addDays(new Date(`${key}T12:00:00`), 1));
+
+/** Someone with a day ahead: an appointment, two things without a time, and something for next week. */
+async function busyPerson(name: string | null = 'Sara Khan', base = url) {
+  const p = await person(base);
+  if (name) await p.me.updateMe({ name });
+  let context: Context = null;
+  const say = async (text: string) => { const r = await p.me.message({ id: generateId(), text, timeZone: MORNING, locale: null, language: 'en', context, since: 0, ops: [] }); context = r.context; return r; };
+  for (const text of ['dentist today 3pm', 'write the report today', 'buy bread today', 'book flights next friday']) await say(text);
+  const all = async () => ((await p.me.exportData()).tasks as any[]).map((t) => ({ id: t.id as string, title: t.title as string, when: `${t.due.dueDate} ${t.due.dueTime}`, draft: t.draft as string | null, guessed: t.origin.guessed as string[] }));
+  const one = async (title: string) => (await all()).find((t) => t.title === title)!;
+  const today = (await one('Dentist')).when.slice(0, 10);
+  return { ...p, say, all, one, today, tomorrow: nextDay(today), offer: () => (context as any)?.offer ?? null, plan: () => p.me.plan({ timeZone: MORNING, locale: null, language: 'en' }) };
+}
+
+test('“I’m sick today”: the model suggests, the server checks, and nothing changes before a yes', async () => {
+  const p = await busyPerson();
+  const before = JSON.stringify(await p.all());
+  next = (q) => ({ say: 'Get well soon. Only the dentist needs a message.', actions: [
+    ...q.tasks.filter((t) => !t.time).map((t) => ({ do: 'move', id: t.id, date: p.tomorrow })),
+    { do: 'draft', id: q.tasks.find((t) => t.title === 'Dentist')!.id, text: 'Hello, this is {name}. I am not well today and cannot come at 3 PM. Could I have another time? Thank you.' },
+    { do: 'delete', id: q.tasks[0]!.id }, // not something a sick day may do
+  ] });
+  const r = await p.say("I'm sick today");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]!.mode, 'sick');
+  assert.equal(asked[0]!.text, "I'm sick today");
+  assert.equal(asked[0]!.named, true);
+  assert.deepEqual(asked[0]!.tasks.map((t) => t.title), ['Dentist', 'Write the report', 'Buy bread'], 'today only, what has a time first');
+  assert.ok(!JSON.stringify(asked[0]).includes('Sara'), 'the name stays on the server');
+  assert.equal(r.reply.text, 'Get well soon. Only the dentist needs a message.');
+  assert.deepEqual(r.reply.log, []);
+  assert.equal(JSON.stringify(await p.all()), before, 'nothing has changed');
+  assert.deepEqual(p.offer().actions.map((a: any) => a.do), ['move', 'move', 'draft']);
+  assert.equal(p.offer().kind, 'sick');
+
+  const done = await p.say('yes');
+  assert.equal(asked.length, 1, 'the answer is the rules’ business');
+  assert.equal(done.reply.log.length, 3);
+  assert.equal((await p.one('Write the report')).when, `${p.tomorrow} null`);
+  assert.equal((await p.one('Buy bread')).when, `${p.tomorrow} null`);
+  assert.deepEqual((await p.one('Buy bread')).guessed, ['date']);
+  const dentist = await p.one('Dentist');
+  assert.equal(dentist.when, `${p.today} 15:00`);
+  assert.equal(dentist.draft, 'Hello, this is Sara Khan. I am not well today and cannot come at 3 PM. Could I have another time? Thank you.');
+  await p.say('undo');
+  const plain = (list: any[]) => list.map(({ title, when, draft }) => `${title} ${when} ${draft}`).sort();
+  assert.deepEqual(plain(await p.all()), plain(JSON.parse(before)));
+});
+
+test('a sick day without a name, without a usable answer, and without a model', async () => {
+  // No name on the account: the model is told, and a placeholder it used anyway is taken out.
+  const anon = await busyPerson(null);
+  next = (q) => ({ say: null, actions: [{ do: 'draft', id: q.tasks[0]!.id, text: 'Hello, I am not well today. Regards, {name}' }] });
+  const r = await anon.say('I am not feeling well');
+  assert.equal(asked[0]!.named, false);
+  assert.equal(r.reply.text, 'Get well soon. Shall I move what can wait to tomorrow?', 'without a sentence from the model the app has its own');
+  assert.equal(anon.offer().actions[0].text, 'Hello, I am not well today. Regards,');
+
+  // The model fails, or suggests only what a sick day may not do: the rules make the proposal.
+  for (const answer of [() => { throw new AiFailure('timeout'); }, (q: any) => [{ do: 'delete', id: q.tasks[0].id }], () => ({ actions: 'everything', say: 'x' })] as const) {
+    const p = await busyPerson();
+    next = answer as any;
+    const own = await p.say("I'm sick today");
+    assert.equal(own.reply.text, 'Get well soon. Shall I move what can wait to tomorrow?');
+    assert.deepEqual(p.offer().actions.map((a: any) => [a.do, a.date]), [['move', p.tomorrow], ['move', p.tomorrow]], 'what has a time is left alone');
+  }
+  // A server without a model does the same, and asks nobody.
+  asked = [];
+  const q = await busyPerson('Sara Khan', plainUrl);
+  assert.equal((await q.say("I'm sick today")).reply.text, 'Get well soon. Shall I move what can wait to tomorrow?');
+  assert.equal(asked.length, 0);
+  // With nothing today, there is nothing to ask a model about.
+  const idle = await person();
+  assert.equal((await idle.say("I'm sick today")).reply.text, 'Get well soon. Nothing today needs moving.');
+  assert.equal(asked.length, 0);
+});
+
+test('“plan my day”: times for what has none, as a proposal', async () => {
+  const p = await busyPerson();
+  next = (q) => ({ say: 'The dentist is at 3, so the report needs your morning.', actions: [
+    ...q.tasks.filter((t) => !t.time).map((t, i) => ({ do: 'move', id: t.id, time: i ? '16:00' : '09:30' })),
+    { do: 'move', id: q.tasks.find((t) => t.time)!.id, time: '10:00' }, // fixed: not the model's to move
+  ] });
+  const r = await p.say('plan my day');
+  assert.equal(asked[0]!.mode, 'plan');
+  assert.deepEqual(asked[0]!.tasks.map((t) => `${t.title} ${t.time}`), ['Dentist 15:00', 'Write the report null', 'Buy bread null']);
+  assert.equal(r.reply.text, 'The dentist is at 3, so the report needs your morning.');
+  assert.deepEqual(p.offer().actions.map((a: any) => [a.do, a.time, a.guess]), [['move', '09:30', true], ['move', '16:00', true]]);
+  assert.equal((await p.one('Write the report')).when, `${p.today} null`);
+  assert.deepEqual((await p.all()).map((t) => t.title).sort(), ['Book flights', 'Buy bread', 'Dentist', 'Write the report'], 'no task called “Plan my day”');
+
+  const done = await p.say('yes');
+  assert.equal(done.reply.text, 'Your day is set.');
+  assert.equal((await p.one('Write the report')).when, `${p.today} 09:30`);
+  assert.deepEqual((await p.one('Write the report')).guessed, ['time']);
+  assert.equal((await p.one('Buy bread')).when, `${p.today} 16:00`);
+  assert.equal((await p.one('Dentist')).when, `${p.today} 15:00`);
+  // Asked again, the model sees the times it suggested as open, and the dentist's as fixed.
+  asked = [];
+  next = () => null;
+  await p.say('plan my day');
+  assert.deepEqual(asked[0]!.tasks.map((t) => `${t.title} ${t.time}`), ['Dentist 15:00', 'Write the report null', 'Buy bread null']);
+  // With every task at a time of the person's own there is nothing left to plan: the rules answer, the model is not asked.
+  const q = await busyPerson();
+  for (const text of ['write the report today at 10am', 'buy bread today at 5pm']) await q.say(text);
+  asked = [];
+  await q.say('plan my day');
+  assert.equal(asked.length, 0);
+});
+
+test('the morning plan: a proposal for the phone, nothing stored, and never more than the daily limit', async () => {
+  const p = await busyPerson();
+  const before = JSON.stringify(await p.me.exportData());
+  next = (q) => ({ say: 'Report first.', actions: q.tasks.filter((t) => !t.time).map((t) => ({ do: 'move', id: t.id, time: '10:30' })) });
+  const { offer } = await p.plan();
+  assert.equal(asked[0]!.mode, 'plan'); assert.equal(asked[0]!.text, '');
+  assert.equal(offer!.kind, 'plan'); assert.equal(offer!.say, 'Report first.');
+  const ids = new Set((await p.all()).map((t) => t.id));
+  assert.deepEqual((offer!.actions as any[]).map((a) => [a.do, a.time, a.guess, ids.has(a.id)]), [['move', '10:30', true, true], ['move', '10:30', true, true]]);
+  assert.equal(JSON.stringify(await p.me.exportData()).replace(/"exportedAt":"[^"]*"/, ''), before.replace(/"exportedAt":"[^"]*"/, ''), 'asking for a plan changes nothing');
+
+  // Whatever goes wrong, there is simply no plan.
+  next = () => { throw new Error(`boom ${SECRET_KEY}`); };
+  assert.deepEqual(await p.plan(), { offer: null });
+  next = (q) => [{ do: 'delete', id: q.tasks[0]!.id }];
+  assert.deepEqual(await p.plan(), { offer: null });
+  next = () => ({ say: 'Nothing to add.', actions: [{ do: 'none', why: 'talk' }] });
+  assert.deepEqual(await p.plan(), { offer: null });
+  // That was four questions today; the fifth is not sent.
+  next = (q) => q.tasks.filter((t) => !t.time).map((t) => ({ do: 'move', id: t.id, time: '10:30' }));
+  assert.deepEqual(await p.plan(), { offer: null });
+  assert.equal(asked.length, 4);
+
+  // An empty day is not sent to a model at all; a server without one never has a plan; and it needs a session.
+  asked = [];
+  assert.deepEqual(await (await person()).me.plan({ timeZone: MORNING, locale: null, language: 'en' }), { offer: null });
+  assert.deepEqual(await (await busyPerson('Sara Khan', plainUrl)).plan(), { offer: null });
+  assert.equal(asked.length, 0);
+  await assert.rejects(createApi({ baseUrl: url }).plan({ timeZone: 'UTC', locale: null, language: 'en' }), (e: any) => e.status === 401);
+});
+
+test('deleting several tasks on a model’s reading is shown first; a message it writes is kept with the task', async () => {
+  const p = await busyPerson();
+  next = (q) => q.tasks.filter((t) => !t.time && !t.done).slice(0, 2).map((t) => ({ do: 'delete', id: t.id }));
+  const r = await p.say('asdf?');
+  assert.equal(asked[0]!.mode, 'message');
+  assert.equal(r.reply.text, 'That deletes several tasks: 2. Go ahead?');
+  assert.equal((await p.all()).length, 4);
+  assert.equal(p.offer().kind, 'changes');
+  await p.say('yes');
+  assert.equal((await p.all()).length, 2);
+
+  next = (q) => [{ do: 'draft', id: q.tasks.find((t) => t.title === 'Dentist')!.id, text: 'Hello, this is {name}. Could we move my appointment?' }];
+  const d = await p.say('qwerty?');
+  assert.deepEqual(d.reply.log.map((e) => [e.type, e.title, e.detail]), [['UPDATED', 'Dentist', 'Message ready']]);
+  assert.equal((await p.one('Dentist')).draft, 'Hello, this is Sara Khan. Could we move my appointment?');
+  // The same goes for one that comes with a new task.
+  next = () => [{ do: 'add', title: 'Message the landlord', draft: 'Hello, the heater is broken. {name}' }];
+  await p.say('zxcvb?');
+  assert.equal((await p.one('Message the landlord')).draft, 'Hello, the heater is broken. Sara Khan');
 });

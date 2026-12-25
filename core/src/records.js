@@ -25,6 +25,7 @@ export const TASK_GROUPS = {
   alert: ['alarmSound', 'alertRepeat'],
   meta: ['createdAt', 'source'],
   origin: ['said', 'guessed'], // the words it came from, and which parts the assistant filled in
+  draft: ['draft'], // a message written for the person to send themselves
 };
 
 export const keyOf = (kind, id) => `${kind}:${id}`;
@@ -107,6 +108,7 @@ const CHECKS = {
     }),
     alert: (v) => ({ alarmSound: bool(v.alarmSound), alertRepeat: oneOf(v.alertRepeat, ALERT_REPEATS) }),
     meta: (v) => ({ createdAt: iso(v.createdAt), source: oneOf(v.source, ['chat', 'manual', 'import']) }),
+    draft: orNull((s) => text(s, 1000)),
     origin: (v) => ({ said: orNull((s) => text(s, 300))(v.said), guessed: (Array.isArray(v.guessed) ? v.guessed : []).map((g) => oneOf(g, ['date', 'time'])).slice(0, 2) }),
     deletedAt,
   },
@@ -124,6 +126,8 @@ const CHECKS = {
     chatClearedAt: orNull(iso),
     // Suggestions the person answered "Not now" to: never offered again.
     declined: (v) => { if (!Array.isArray(v) || v.length > 200) throw new Error('list'); return v.map((k) => text(k, 120)); },
+    // The morning plan: the day it was last asked for, and how often in a row it was answered "Not now".
+    plan: (v) => ({ day: orNull((d) => { if (!isValidDateKey(d)) throw new Error('date'); return d; })(v?.day), no: whole(v?.no ?? 0, 0, 99) }),
   },
   message: {
     body: (v) => ({

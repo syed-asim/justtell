@@ -8,9 +8,10 @@
 import { createReplica } from './replica.js';
 import { generateId } from './ids.js';
 import { keyOf } from './records.js';
-import { MAX_MESSAGE, liveUndo, runMessage, undoableReply, userMessage } from './message.js';
-import { notices } from './notice.js';
-import { checkActions } from './actions.js';
+import { MAX_MESSAGE, cleanSay, liveUndo, makeOffer, openOffer, runMessage, undoableReply, userMessage } from './message.js';
+import { notices, planDue } from './notice.js';
+import { checkActions, offerActions } from './actions.js';
+import { toDateKey } from './dates.js';
 import { translate } from './i18n/index.js';
 
 const BATCH = 200;
@@ -153,6 +154,48 @@ export function createClient({
     return result.reply;
   }
 
+  const today = () => toDateKey(new Date(clock()));
+  const setPlan = (change) => silently(() => commit([replica.put('settings', 'main', { plan: { ...replica.settings().plan, ...change } })]));
+
+  /**
+   * Yes or "Not now" to the open proposal. Yes carries out its lines (all but `skip`) on the
+   * phone, like `act`. "Not now" only drops it: nothing was changed, so there is nothing to say.
+   */
+  function answerOffer(yes, skip = []) {
+    const offer = openOffer(meta.context, new Date(clock()));
+    if (!offer) return null;
+    // Turning down a plan that came by itself counts towards not suggesting one any more; one that was asked for doesn't.
+    if (offer.kind === 'plan' && (yes || offer.unasked)) setPlan({ no: yes ? 0 : (replica.settings().plan?.no || 0) + 1 });
+    if (!yes) { commit([], { context: { ...meta.context, offer: null } }); return null; }
+    const result = silently(() => runMessage({ replica, id: generateId(), answer: { yes: true, skip }, quiet: true, context: meta.context, locale: locale() }));
+    commit(result.ops, { context: result.context });
+    return result.reply;
+  }
+
+  /**
+   * Asks the server's model for a plan for today and keeps it as the open proposal. Nothing
+   * is changed. Null when there is no connection, no model, or nothing worth planning.
+   */
+  function plan() {
+    if (status.online === false || status.signedOut || !api.plan) return Promise.resolve(null);
+    return inQueue(async () => {
+      try {
+        // The server plans from what it has stored: send what is still waiting first.
+        if (outbox.length && !(await syncNow())) return null;
+        const answer = await api.plan({ timeZone: timeZone(), locale: locale(), language: replica.currentLanguage() });
+        setPlan({ day: today() });
+        const actions = answer?.offer ? offerActions('plan', answer.offer.actions, engine.getTasks(), new Date(clock())) : [];
+        if (!actions.length || openOffer(meta.context, new Date(clock()))) return null;
+        const offer = makeOffer({ id: generateId(), kind: 'plan', say: cleanSay(answer.offer.say) || translate(replica.currentLanguage(), 'a.planSay'), actions, day: today(), unasked: true });
+        commit([], { context: { ...meta.context, offer } });
+        return offer;
+      } catch (e) {
+        if (e.status === 401) setStatus({ signedOut: true });
+        return null;
+      }
+    });
+  }
+
   async function init(userId) {
     const saved = await storage.load();
     if (saved.meta.userId && saved.meta.userId !== userId) { await storage.wipe(); saved.records = []; saved.ops = []; saved.meta = {}; }
@@ -173,6 +216,12 @@ export function createClient({
     notices: (at = new Date(clock())) => notices(engine.getTasks(), replica.settings(), at),
     /** "Not now": that suggestion is never made again. */
     decline: (key) => { const list = replica.settings().declined || []; if (!list.includes(key)) silently(() => commit([replica.put('settings', 'main', { declined: [...list, String(key).slice(0, 120)].slice(-200) })])); },
+    /** The proposal waiting for a yes, if any: see message.js. */
+    offer: () => openOffer(meta.context, new Date(clock())),
+    answerOffer,
+    plan,
+    /** Whether this is a moment to ask for a plan without being asked: see notice.js. */
+    planDue: (at = new Date(clock())) => !openOffer(meta.context, at) && planDue(engine.getTasks(), replica.settings(), at),
     undoable: () => undoableReply(meta.context, replica),
     /** The Undo button: takes back what `undoable()` names, passing over steps that were changed again by hand since. */
     undo: () => {

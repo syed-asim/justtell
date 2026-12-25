@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TaskError, addDays, capital, formatDueLabel, formatTime, offsetLabel, parseDateKey, relativeDayLabel, repeatLabel, toDateKey, toTimeKey, type Repeat, type Task, type TaskInput } from '@justtell/core';
+import { DraftCard } from '../features/draft-card';
 import { useTaskActions } from '../features/task-row';
 import { useApp, useData, useNow } from '../state/app';
 import { localeFor } from '../state/device';
@@ -155,6 +156,8 @@ export default function TaskScreen() {
               </Tap>
             </View>
           ) : null}
+
+          {task.draft ? <DraftCard task={task} /> : null}
 
           <View style={{ gap: 8 }}>
             {task.guessed.length && !done ? <T testID="guess-hint" color="muted" style={{ fontSize: 15 }}>{t('task.guess')}</T> : null}

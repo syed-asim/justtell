@@ -9,6 +9,8 @@ export interface Task {
   said: string | null;
   /** The parts the assistant chose itself, because the message did not say them. */
   guessed: ('date' | 'time')[];
+  /** A message written for the person to send to someone else. The app never sends it. */
+  draft: string | null;
 }
 export type TaskInput = Partial<Omit<Task, 'id' | 'repeat' | 'createdAt' | 'updatedAt'>> & { repeat?: Partial<Repeat> | null };
 export interface CompletedTask extends Task { repeated?: boolean; seriesId?: string; nextDueDate?: string; seriesEnded?: boolean }
@@ -40,7 +42,7 @@ export interface Op { id: string; kind: RecordKind; rid: string; at: number; set
 export interface ActionLog { type: 'ADDED' | 'UPDATED' | 'COMPLETED' | 'REOPENED' | 'DELETED' | 'RESTORED'; taskId: string; title: string; detail: string }
 export interface QueryResult { filter: string; label: string; total: number; ids: string[] }
 export interface Message { id: string; role: 'user' | 'assistant'; text: string; lang: Language; createdAt: string; replyTo: string | null; log: ActionLog[]; queries: QueryResult[] }
-export interface Settings { language: Language | null; defaultReminderTime: string; snoozeMinutes: number; stageOrder: string[] | null; chatClearedAt: string | null; /** Suggestions answered with "Not now": never made again. */ declined: string[] }
+export interface Settings { language: Language | null; defaultReminderTime: string; snoozeMinutes: number; stageOrder: string[] | null; chatClearedAt: string | null; /** Suggestions answered with "Not now": never made again. */ declined: string[]; /** The morning plan: the day it was last asked for, and how often in a row it was turned down. */ plan: { day: string | null; no: number } }
 export type Context = unknown;
 
 export interface SyncAnswer { rev: number; records: DataRecord[]; serverTime: number; rejected: string[]; more: boolean }
@@ -54,6 +56,7 @@ export interface Api {
   config(): Promise<ServerConfig>; startCode(to: string, language: string): Promise<{ challengeId: string; to: string; resendIn: number; devCode?: string }>; verifyCode(challengeId: string, code: string, device?: string): Promise<SignIn>;
   google(idToken: string, device?: string): Promise<SignIn>; me(): Promise<{ user: User }>; updateMe(changes: { name?: string }): Promise<{ user: User }>; signOut(): Promise<unknown>; deleteAccount(): Promise<unknown>; exportData(): Promise<any>;
   sync(body: { since: number; ops: Op[] }): Promise<SyncAnswer>; message(body: object): Promise<MessageAnswer>;
+  plan(body: { timeZone: string; locale: string | null; language: string }): Promise<{ offer: { kind: 'plan'; say: string; actions: unknown[] } | null }>;
 }
 export function createApi(options: { baseUrl: string; getToken?: () => string | null; fetch?: typeof fetch; timeout?: number }): Api;
 
@@ -74,9 +77,17 @@ export interface Client {
   notices(at?: Date): Notice[];
   /** "Not now": this suggestion is not made again. */
   decline(key: string): void;
+  /** The proposal that waits for a yes today, or null. Nothing in it has been done. */
+  offer(): Offer | null;
+  /** Yes: carries out the proposal's lines, except those in `skip` (positions in `actions`), as one step that can be undone. No: drops it. */
+  answerOffer(yes: boolean, skip?: number[]): Message | null;
+  /** Asks the server's model for a plan for today and keeps it as the open proposal. Null without a connection, a model or anything to plan. */
+  plan(): Promise<Offer | null>;
+  /** Whether to ask for a plan without being asked: once a day, in the morning, when the day is full, and not after two "Not now" in a row. */
+  planDue(at?: Date): boolean;
   status(): SyncStatus; version(): number; onChange(fn: () => void): () => void; setOnline(online: boolean): void; signedIn(): Promise<boolean>; flush(): Promise<void>; stop(): Promise<void>; wipe(): Promise<void>;
 }
-export function createClient(options: { storage: Storage; api: Pick<Api, 'sync' | 'message'>; language?: string; now?: () => number; timeZone?: () => string; locale?: () => string | null; autoSync?: boolean }): Client;
+export function createClient(options: { storage: Storage; api: Pick<Api, 'sync' | 'message'> & Partial<Pick<Api, 'plan'>>; language?: string; now?: () => number; timeZone?: () => string; locale?: () => string | null; autoSync?: boolean }): Client;
 
 export interface Replica {
   engine: TaskEngine; settings(): Settings; messages(): Message[]; stampTime(): number; capture(): Op[]; put(kind: RecordKind, id: string, set: object): Op; load(records: DataRecord[]): void; receive(records: DataRecord[], waiting?: Op[]): void;
@@ -84,19 +95,54 @@ export interface Replica {
 }
 export function createReplica(options?: { now?: () => number; language?: string }): Replica;
 export const DEFAULT_SETTINGS: Settings;
-export function runMessage(options: { replica: Replica; id: string; text?: string; context?: Context; locale?: string | null; actions?: unknown; quiet?: boolean }): { ops: Op[]; reply: Message; context: Context; unclear: boolean };
+export function runMessage(options: {
+  replica: Replica; id: string; text?: string; context?: Context; locale?: string | null; actions?: unknown; quiet?: boolean;
+  /** From a hosted model: offered to the person instead of carried out. */
+  propose?: { kind: Offer['kind']; say?: unknown; actions: unknown } | null;
+  /** Yes or no to the open proposal. */
+  answer?: { yes: boolean; skip?: number[] } | null;
+}): { ops: Op[]; reply: Message; context: Context; unclear: boolean; /** The message was about the whole day: "I'm sick today", "plan my day". */ intent: 'sick' | 'plan' | null };
+
+/** Something the assistant suggests. It waits in the context until the person answers; nothing is changed before a yes. */
+export interface Offer {
+  id: string; kind: 'plan' | 'sick' | 'changes'; say: string; actions: Action[]; day: string;
+  /** A typed "yes" or "no" answers it: nothing else was said since. Its buttons always do. */
+  asked: boolean;
+  /** It came by itself (the morning plan), not as the answer to a message. */
+  unasked?: boolean;
+}
+export function openOffer(context: Context, now?: Date): Offer | null;
+export function makeOffer(offer: Pick<Offer, 'id' | 'kind' | 'say' | 'actions'> & { day?: string; unasked?: boolean }): Offer;
+/** One line of plain text, at most 200 characters. */
+export function cleanSay(value: unknown): string;
+/** 'sick' for "I'm sick today", 'plan' for "plan my day", in any of the app's languages; null for everything else. */
+export function dayIntent(text: string): 'sick' | 'plan' | null;
 
 export type RepeatChoice = Pick<Repeat, 'freq'> & Partial<Pick<Repeat, 'every' | 'days' | 'monthBy'>>;
 export type Action =
-  | { do: 'add'; title: string; date?: string | null; time?: string | null; repeat?: RepeatChoice | null }
+  | { do: 'add'; title: string; date?: string | null; time?: string | null; repeat?: RepeatChoice | null; draft?: string }
   | { do: 'done' | 'reopen' | 'delete'; id: string }
-  | { do: 'move'; id: string; date?: string | null; time?: string | null }
+  | { do: 'move'; id: string; date?: string | null; time?: string | null; /** The new day or time is the assistant's own choice. */ guess?: boolean }
+  | { do: 'draft'; id: string; text: string }
   | { do: 'rename'; id: string; title: string }
   | { do: 'repeat'; id: string; repeat: RepeatChoice; date?: string | null }
   | { do: 'none'; why: 'talk' | 'unclear' };
 export const MAX_ACTIONS: number;
+export const MAX_OFFER: number;
 /** A clean copy of a list of actions; throws when anything in it is not allowed. `ids`: the tasks that may be changed. */
-export function checkActions(raw: unknown, ids: string[]): Action[];
+export function checkActions(raw: unknown, ids: string[], max?: number): Action[];
+/** A time the person gave. A time that a plan suggested is not fixed: it can be planned again, and can wait. */
+export function hasFixedTime(task: Pick<Task, 'dueTime' | 'guessed'>): boolean;
+/** What a proposal of this kind may hold, out of a suggested list: the rest is dropped. Empty when nothing is left. */
+export function offerActions(kind: Offer['kind'], raw: unknown, tasks: Task[], now?: Date): Action[];
+/** The open tasks a plan for today is about (`due`), and those of them a plan may give a time (`free`). */
+export function planScope(tasks: Task[], now?: Date): { due: Task[]; free: Task[] };
+export function sickActions(tasks: Task[], now?: Date): Action[];
+export function planDue(tasks: Task[], settings: Pick<Settings, 'plan'>, now?: Date): boolean;
+export const PLAN_DECLINES: number;
+export const MAX_DRAFT: number;
+/** A drafted message as it is stored: plain text, or null when nothing is left. */
+export function cleanDraft(value: unknown): string | null;
 export type Notice =
   | { kind: 'waiting'; key: string; taskId: string; title: string }
   | { kind: 'repeat'; key: string; taskId: string | null; title: string; n: number; repeat: RepeatChoice; date: string; time: string | null };

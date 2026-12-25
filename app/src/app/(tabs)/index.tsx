@@ -1,10 +1,11 @@
 /** The first screen: what today holds, what the assistant has to say, and a place to tell it something. */
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { addDays, capital, formatNumber, formatTime, plural, relativeDayLabel, repeatLabel, toDateKey, type Action, type Message, type Notice, type Task } from '@justtell/core';
+import { PLAN_DECLINES, addDays, capital, formatNumber, formatTime, plural, relativeDayLabel, repeatLabel, toDateKey, type Action, type Message, type Notice, type Task } from '@justtell/core';
 import { Composer, LogCard, Results, useSend } from '../../features/chat';
+import { SuggestionCard } from '../../features/suggestion-card';
 import { SyncBar } from '../../features/sync-bar';
 import { CheckCircle, useTaskActions } from '../../features/task-row';
 import { freshReply, todayOf } from '../../features/today';
@@ -16,6 +17,15 @@ import { useTheme } from '../../ui/theme';
 
 /** How many of the older and the undated tasks are listed here; the rest are one tap away. */
 const SHOWN = 3;
+/** A plan that arrives by itself is shown only after the screen has been left alone this long, so it never moves a row from under a finger. */
+const CALM_MS = 1500;
+/** How long a line that answers a tap ("I won't suggest a plan…") stays at the top. */
+const NOTE_MS = 60_000;
+/** The morning plan is not asked for while the person is telling things: only this long after the last message. */
+const PLAN_QUIET_MS = 2 * 60_000;
+/** After a request for the morning plan that got no answer: not again before this. */
+const PLAN_RETRY_MS = 15 * 60_000;
+let planTried = 0;
 
 export default function TodayScreen() {
   const { t, language, user, ai } = useApp();
@@ -25,8 +35,11 @@ export default function TodayScreen() {
   const router = useRouter();
   const { text, setText, busy, send, undo: takeBack } = useSend();
   const [sent, setSent] = useState('');
-  // A friendlier line for something a suggestion did ("I'll ask again tomorrow").
-  const [note, setNote] = useState<{ id: string; text: string } | null>(null);
+  // A friendlier line for something a suggestion did ("I'll ask again tomorrow"). `id`: the reply it stands in for; without one it stays for a minute.
+  const [note, setNote] = useState<{ id: string | null; text: string; at: number } | null>(null);
+  // The morning plan is on its way, or here and waiting for a quiet moment.
+  const [hold, setHold] = useState(false);
+  const touched = useRef(0);
 
   const tasks = client.tasks.getTasks();
   const day = todayOf(tasks, now);
@@ -37,20 +50,61 @@ export default function TodayScreen() {
   const offline = client.status().online === false;
   const basic = !ai || offline;
   const fresh = tasks.length === 0 && !reply && !busy;
+  // What the assistant suggests waits here for a yes.
+  const waiting = client.offer();
+  const offer = waiting && !(hold && waiting.unasked) ? waiting : null;
+  /** The reply at the top is the one that made the suggestion. */
+  const own = Boolean(offer && reply?.id === offer.id);
+  /** A suggestion nobody typed for speaks first; once something else was said, its sentence moves into the card. */
+  const lead = offer?.asked && !own ? offer.say : '';
+
+  // The morning plan: asked for once a day, when today holds several things without a time (core/src/notice.js),
+  // and never in the middle of a conversation.
+  const last = messages.at(-1);
+  const quiet = !text && (!last || Math.max(now.getTime(), Date.now()) - Date.parse(last.createdAt) > PLAN_QUIET_MS);
+  const wantsPlan = ai && !offline && !busy && quiet && client.planDue(now);
+  useEffect(() => {
+    if (!wantsPlan || Date.now() - planTried < PLAN_RETRY_MS) return;
+    planTried = Date.now();
+    setHold(true);
+    void client.plan().then((made) => {
+      if (!made) { setHold(false); return; }
+      planTried = 0;
+      const timer = setInterval(() => { if (Date.now() - touched.current > CALM_MS) { clearInterval(timer); setHold(false); } }, 250);
+    }, () => setHold(false));
+    // Looked at again every minute, so a request that got no answer is repeated later.
+  }, [wantsPlan, client, Math.floor(now.getTime() / 60_000)]);
+  const touch = () => { touched.current = Date.now(); };
+  useEffect(() => {
+    if (Platform.OS !== 'web') return undefined;
+    for (const e of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(e, touch, { passive: true, capture: true });
+    return () => { for (const e of ['pointerdown', 'keydown', 'wheel']) document.removeEventListener(e, touch, { capture: true }); };
+  }, []);
 
   const submit = (value: string) => { if (!value.trim() || busy) return; setSent(value.trim()); setNote(null); void send(value); };
+  const accept = (skip: number[]) => { setNote(null); client.answerOffer(true, skip); };
+  const refuse = () => {
+    if (!offer) return;
+    client.answerOffer(false);
+    const stopped = offer.unasked && offer.kind === 'plan' && (client.settings().plan?.no || 0) === PLAN_DECLINES;
+    // Asked for and turned down: the question at the top is answered. A plan that came by itself just goes, unless it was the last one.
+    setNote(own ? { id: reply!.id, text: t('a.offerLeft'), at: Date.now() } : stopped ? { id: null, text: t('offer.planStopped', { say: t('ex.plan') }), at: Date.now() } : null);
+  };
   const open = (task: Task) => router.push({ pathname: '/task', params: { id: task.id } });
   const all = (filter: string) => router.navigate({ pathname: '/tasks', params: { filter, at: String(Date.now()) } });
   /** Carries out what a suggestion offered. `say`: what to show instead of the assistant's own sentence. */
-  const act = (actions: Action[], say?: string) => { const done = client.act(actions); setNote(done && say ? { id: done.id, text: say } : null); };
+  const act = (actions: Action[], say?: string) => { const done = client.act(actions); setNote(done && say ? { id: done.id, text: say, at: Date.now() } : null); };
 
-  const said = busy ? sent : question;
+  const aside = note && (note.id ? note.id === reply?.id : Math.max(now.getTime(), Date.now()) - note.at < NOTE_MS) ? note : null;
+  const said = busy ? sent : lead || (aside && !aside.id) ? '' : question;
   const youSaid = said ? t('today.youSaid', { text: said }) : '';
   // What an answer found or changed is shown as cards only where the lists below don't show it already.
   const listed = new Set([...day.open, ...day.done, ...day.earlier.slice(0, SHOWN), ...day.noDay.slice(0, SHOWN)].map((x) => x.id));
   const count = day.open.length;
   const headline = busy ? t('chat.thinking')
-    : reply ? (note?.id === reply.id ? note.text : reply.text)
+    : lead ? lead
+    : aside ? aside.text
+    : reply ? reply.text
     : fresh ? t('chat.intro')
     : count ? [plural(language, 'today.count', count, { n: formatNumber(count, language) }), day.next ? t('today.first', { title: day.next.title, time: formatTime(day.next.dueTime!) }) : ''].filter(Boolean).join(' ')
     : t('today.none');
@@ -60,6 +114,7 @@ export default function TodayScreen() {
   // Short notices ("Task completed") appear above the message box, and above the bar with Undo when it is there.
   const { lift } = useOverlay();
   const bar = Boolean(undo);
+  const spoken = Boolean(busy || reply || lead || aside);
   useFocusEffect(useCallback(() => { lift(bar ? 118 : 68); return () => lift(0); }, [lift, bar]));
 
   const buttons = (ink: 'onHero' | 'text2') => (
@@ -70,14 +125,16 @@ export default function TodayScreen() {
   );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior="padding" enabled={Platform.OS !== 'web'}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior="padding" enabled={Platform.OS !== 'web'} onTouchStart={touch}>
       {basic
-        ? <Plain date={date} buttons={buttons('text2')} said={youSaid} line={busy || reply ? headline : ''} />
+        ? <Plain date={date} buttons={buttons('text2')} said={youSaid} line={spoken ? headline : ''} />
         : <Hero date={date} buttons={buttons('onHero')} said={youSaid || hello} headline={headline} />}
-      <ScrollView testID="today" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" contentContainerStyle={{ paddingTop: 14, paddingBottom: 12, gap: 14 }}>
+      <ScrollView testID="today" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" onScroll={touch} scrollEventThrottle={200} contentContainerStyle={{ paddingTop: 14, paddingBottom: 12, gap: 14 }}>
         <SyncBar />
         <Center style={{ paddingHorizontal: 16, gap: 14 }}>
-          {client.notices(now).map((n) => <Offer key={n.key} notice={n} now={now} act={act} decline={() => client.decline(n.key)} />)}
+          {offer && !busy ? <SuggestionCard key={offer.id} offer={offer} tasks={tasks} now={now} title={lead || own ? '' : offer.say} onYes={accept} onNo={refuse} /> : null}
+          {/* One thing at a time: while a suggestion waits, the smaller ones do too. */}
+          {offer ? null : client.notices(now).map((n) => <Offer key={n.key} notice={n} now={now} act={act} decline={() => client.decline(n.key)} />)}
           {reply && !busy ? <Answer reply={reply} now={now} tasks={tasks} listed={listed} /> : null}
           {fresh ? <Examples onTry={setText} /> : null}
           {day.open.length || day.done.length ? (
@@ -100,7 +157,7 @@ export default function TodayScreen() {
         </Center>
       </ScrollView>
       {undo ? <UndoBar reply={undo} onUndo={() => { setSent(t('undo')); setNote(null); void takeBack(); }} /> : null}
-      <Composer value={text} onChange={setText} onSend={() => submit(text)} busy={busy} />
+      <Composer value={text} onChange={(v) => { touch(); setText(v); }} onSend={() => submit(text)} busy={busy} />
     </KeyboardAvoidingView>
   );
 }
@@ -210,22 +267,24 @@ function Part({ title, children, more, n }: { title: string; children: ReactNode
 
 /** One task: a tick, its title, and one quiet line. Dotted means the assistant guessed that part. */
 function Line({ task, now, meta, onOpen }: { task: Task; now: Date; meta: 'time' | 'day' | 'none'; onOpen: () => void }) {
-  const { language } = useApp();
+  const { t, language } = useApp();
   const { c, font } = useTheme();
   const { toggle } = useTaskActions();
   const done = task.status === 'completed';
+  const message = task.draft && !done ? t('draft.ready') : '';
   const when = meta === 'time' ? (task.dueTime ? formatTime(task.dueTime) : '') : meta === 'day' && task.dueDate ? capital(relativeDayLabel(task.dueDate, now), language) : '';
   const guessed = !done && task.guessed.includes(meta === 'time' ? 'time' : 'date') && Boolean(when);
   const again = task.repeat && !done ? repeatLabel(task.repeat, language) : '';
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: c.border }}>
       <CheckCircle task={task} onPress={() => toggle(task)} />
-      <Tap testID={`task-${task.title}`} onPress={onOpen} accessibilityLabel={[task.title, when, again].filter(Boolean).join(', ')} style={{ flex: 1, minHeight: 60, justifyContent: 'center', paddingVertical: 8, paddingEnd: 8, gap: 1 }}>
+      <Tap testID={`task-${task.title}`} onPress={onOpen} accessibilityLabel={[task.title, when, again, message].filter(Boolean).join(', ')} style={{ flex: 1, minHeight: 60, justifyContent: 'center', paddingVertical: 8, paddingEnd: 8, gap: 1 }}>
         <T style={[font(500), done && { textDecorationLine: 'line-through' }]} color={done ? 'muted' : 'text'} numberOfLines={2}>{task.title}</T>
-        {when || again ? (
+        {when || again || message ? (
           <T style={{ fontSize: 14.5 }} color="muted" numberOfLines={1}>
             {when ? <T style={[{ fontSize: 14.5 }, guessed && { textDecorationLine: 'underline', textDecorationStyle: 'dotted', textDecorationColor: c.accent }]} color="muted">{when}</T> : null}
             {when && again ? ' · ' : ''}{again}
+            {(when || again) && message ? ' · ' : ''}{message ? <T style={{ fontSize: 14.5 }} color="accentInk">{message}</T> : null}
           </T>
         ) : null}
       </Tap>

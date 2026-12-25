@@ -7,6 +7,7 @@
  * answered with "Not now" is never made again (settings.declined).
  */
 import { addDays, dayDiff, parseDateKey, toDateKey } from './dates.js';
+import { planScope } from './actions.js';
 import { normalize } from './normalize.js';
 import { normPattern } from './multilang.js';
 
@@ -86,4 +87,18 @@ export function notices(tasks, settings = {}, now = new Date()) {
   }
   if (best) { delete best.last; out.push(best); }
   return out;
+}
+
+/** How often in a row "Not now" ends the morning plan for good (asking for one still works). */
+export const PLAN_DECLINES = 2;
+
+/**
+ * Whether to ask for a plan by itself now: once a day, in the morning, when the day is full
+ * enough for an order to help, and never after it was turned down twice in a row.
+ */
+export function planDue(tasks, settings = {}, now = new Date()) {
+  const { day = null, no = 0 } = settings.plan || {};
+  if (day === toDateKey(now) || no >= PLAN_DECLINES || now.getHours() < 5 || now.getHours() >= 15) return false;
+  const { due, free } = planScope(tasks, now);
+  return due.length >= 3 && free.length >= 2;
 }

@@ -48,6 +48,7 @@ export function detectLanguage(text, appLanguage = 'en') {
   if (home !== 'roman') scores.roman *= 0.75;
   scores[home] += 1.25; // short or unclear messages are in the language the app is set to
   const lang = Object.keys(scores).reduce((best, l) => (scores[l] > scores[best] ? l : best), home);
-  if (lang === 'roman') return { lang, replyLang: appLanguage };
+  // Nothing to tell a language by (a button, a number, an emoji): the answer is in the app's language.
+  if (lang === 'roman' || !/\p{L}/u.test(text)) return { lang, replyLang: appLanguage };
   return both(lang);
 }

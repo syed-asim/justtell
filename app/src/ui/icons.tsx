@@ -13,6 +13,7 @@ import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Clock from 'lucide-react-native/icons/clock';
 import CloudOff from 'lucide-react-native/icons/cloud-off';
 import Columns3 from 'lucide-react-native/icons/columns-3';
+import Copy from 'lucide-react-native/icons/copy';
 import Flag from 'lucide-react-native/icons/flag';
 import Globe from 'lucide-react-native/icons/globe';
 import History from 'lucide-react-native/icons/history';
@@ -20,6 +21,7 @@ import House from 'lucide-react-native/icons/house';
 import ListIcon from 'lucide-react-native/icons/list';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import MessageCircle from 'lucide-react-native/icons/message-circle';
+import MessageSquareText from 'lucide-react-native/icons/message-square-text';
 import Minus from 'lucide-react-native/icons/minus';
 import MoveRight from 'lucide-react-native/icons/move-right';
 import Pencil from 'lucide-react-native/icons/pencil';
@@ -28,6 +30,7 @@ import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import RepeatIcon from 'lucide-react-native/icons/repeat';
 import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import Search from 'lucide-react-native/icons/search';
+import Send from 'lucide-react-native/icons/send';
 import Settings from 'lucide-react-native/icons/settings';
 import StickyNote from 'lucide-react-native/icons/sticky-note';
 import Tag from 'lucide-react-native/icons/tag';
@@ -38,10 +41,10 @@ import { useApp } from '../state/app';
 const ICONS = {
   alarm: AlarmClock, down: ArrowDown, back: ArrowLeft, forward: ArrowRight, up: ArrowUp, bell: Bell, calendar: CalendarIcon, check: Check, expand: ChevronDown, previous: ChevronLeft, next: ChevronRight, clock: Clock,
   offline: CloudOff, board: Columns3, flag: Flag, globe: Globe, history: History, home: House, list: ListIcon, tasks: ListChecks, chat: MessageCircle, minus: Minus, move: MoveRight, edit: Pencil, plus: Plus, sync: RefreshCw, repeat: RepeatIcon,
-  undo: RotateCcw, search: Search, settings: Settings, notes: StickyNote, tag: Tag, trash: Trash2, close: X,
+  undo: RotateCcw, search: Search, settings: Settings, copy: Copy, message: MessageSquareText, send: Send, notes: StickyNote, tag: Tag, trash: Trash2, close: X,
 };
 export type IconName = keyof typeof ICONS;
-const MIRRORED = new Set<IconName>(['back', 'forward', 'previous', 'next', 'move']);
+const MIRRORED = new Set<IconName>(['back', 'forward', 'previous', 'next', 'move', 'send']);
 
 export function Icon({ name, size = 20, color, stroke = 1.9 }: { name: IconName; size?: number; color: string; stroke?: number }) {
   const { rtl } = useApp();

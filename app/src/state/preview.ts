@@ -3,7 +3,7 @@
  * see tools/make-preview.mjs). Accounts live in this browser only. It uses the same merge and
  * message code as the real server, and has none of its protection: never use it for anything real.
  */
-import { ApiError, checkOp, createReplica, keyOf, mergeOp, replyId, runMessage, type Api, type Context, type DataRecord, type Op, type User } from '@justtell/core';
+import { ApiError, addDays, checkOp, createReplica, formatTime, hasFixedTime, keyOf, mergeOp, planScope, replyId, runMessage, toDateKey, toTimeKey, todayKey, type Action, type Api, type Context, type DataRecord, type Op, type Task, type User } from '@justtell/core';
 
 type Stored = DataRecord & { rev: number };
 interface Account { user: User; rev: number; records: Record<string, Stored> }
@@ -14,6 +14,54 @@ const KEY = 'jt.server';
 const page = globalThis as Page;
 const read = (): World => { try { return JSON.parse(localStorage.getItem(KEY) || '') as World; } catch { return { accounts: {}, sessions: {}, codes: {} }; } };
 const write = (w: World) => { try { localStorage.setItem(KEY, JSON.stringify(w)); } catch { /* private window */ } };
+
+/*
+ * A stand-in for the model, so the preview can show a plan for the day and a sick day. It is
+ * not a model and understands nothing: it spreads what has no time over the hours that are
+ * left, and fills a fixed sample message. A real server asks a real model instead.
+ */
+const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+function samplePlan(tasks: Task[], now: Date): Action[] {
+  const { due, free } = planScope(tasks, now);
+  const taken = due.filter(hasFixedTime).map((x) => minutes(x.dueTime!));
+  let at = Math.max(9 * 60, Math.ceil((minutes(toTimeKey(now)) + 30) / 30) * 30);
+  const actions: Action[] = [];
+  for (const task of free.slice(0, 8)) {
+    while (taken.some((m) => Math.abs(m - at) < 60)) at += 30;
+    if (at > 20 * 60) break;
+    actions.push({ do: 'move', id: task.id, time: clock(at) });
+    taken.push(at);
+    at += 90;
+  }
+  return actions;
+}
+
+const SAMPLE_MESSAGE: Record<string, string> = {
+  en: 'Hello, I’m not well today and can’t make it to “{title}” at {time}. Could we find another time? Thank you.',
+  es: 'Hola, hoy no me encuentro bien y no podré ir a «{title}» a las {time}. ¿Podríamos buscar otro momento? Gracias.',
+  fr: 'Bonjour, je ne me sens pas bien aujourd’hui et je ne pourrai pas venir à « {title} » à {time}. Pourrions-nous trouver un autre moment ? Merci.',
+  pt: 'Olá, hoje não estou bem e não vou conseguir ir a “{title}” às {time}. Podemos marcar outro horário? Agradeço desde já.',
+  de: 'Hallo, mir geht es heute nicht gut und ich schaffe „{title}“ um {time} leider nicht. Können wir einen anderen Termin finden? Vielen Dank.',
+  id: 'Halo, hari ini saya kurang sehat dan tidak bisa datang ke “{title}” pukul {time}. Bisakah kita cari waktu lain? Terima kasih.',
+  ru: 'Здравствуйте, сегодня я плохо себя чувствую и не смогу прийти на «{title}» в {time}. Можно перенести на другое время? Спасибо.',
+  ar: 'مرحبًا، لست بخير اليوم ولن أتمكن من حضور «{title}» في {time}. هل يمكن أن نجد وقتًا آخر؟ شكرًا لك.',
+  hi: 'नमस्ते, आज मेरी तबीयत ठीक नहीं है, इसलिए {time} पर “{title}” के लिए आना संभव नहीं होगा। क्या हम कोई और समय तय कर सकते हैं? धन्यवाद।',
+  ur: 'السلام علیکم، آج میری طبیعت ٹھیک نہیں ہے، اس لیے {time} پر ”{title}“ کے لیے آنا ممکن نہیں ہوگا۔ کیا ہم کوئی اور وقت طے کر سکتے ہیں؟ شکریہ۔',
+  bn: 'নমস্কার, আজ আমার শরীর ভালো নেই, তাই {time}-এ “{title}”-এ আসা সম্ভব হবে না। আমরা কি অন্য কোনো সময় ঠিক করতে পারি? ধন্যবাদ।',
+  zh: '您好，我今天身体不舒服，{time}的“{title}”去不了了。可以另约时间吗？谢谢。',
+};
+
+function sampleSickDay(tasks: Task[], now: Date, language: string): Action[] {
+  const today = tasks.filter((x) => x.status === 'pending' && x.dueDate === todayKey(now) && !x.repeat);
+  const tomorrow = toDateKey(addDays(now, 1));
+  const text = SAMPLE_MESSAGE[language] || SAMPLE_MESSAGE.en!;
+  return [
+    ...today.filter((x) => !hasFixedTime(x)).map((x): Action => ({ do: 'move', id: x.id, date: tomorrow })),
+    ...today.filter((x) => hasFixedTime(x) && !x.draft).slice(0, 3).map((x): Action => ({ do: 'draft', id: x.id, text: text.replace('{title}', x.title).replace('{time}', formatTime(x.dueTime!)) })),
+  ];
+}
 
 export function createPreviewBackend(getToken: () => string | null): Api {
   // The other phone on the page changed something: look, as an app does when it's opened.
@@ -50,7 +98,7 @@ export function createPreviewBackend(getToken: () => string | null): Api {
   });
 
   return {
-    // `ai` only picks the look here: messages are read by the rules, in the page. Offline shows the plain look.
+    // No model is connected here: messages are read by the rules, in the page, and a stand-in (above) makes the plan and the sick day. Offline shows the plain look.
     config: () => request(() => ({ google: false, email: true, phone: true, dev: true, ai: true })),
     startCode: (to) => request((w, save) => {
       const text = to.trim().toLowerCase();
@@ -93,11 +141,25 @@ export function createPreviewBackend(getToken: () => string | null): Api {
       save();
       const done = a.records[keyOf('message', replyId(id))];
       if (done) return { ...news(a, since, rejected), reply: { id: replyId(id), ...done.data.body }, context };
-      const replica = createReplica({ language });
-      replica.load(Object.values(a.records).filter((r) => r.kind !== 'message'));
-      const result = runMessage({ replica, id, text, context, locale });
+      const run = (propose: Parameters<typeof runMessage>[0]['propose'] = null) => {
+        const replica = createReplica({ language });
+        replica.load(Object.values(a.records).filter((r) => r.kind !== 'message'));
+        return { ...runMessage({ replica, id, text, context, locale, propose }), tasks: replica.engine.getTasks() };
+      };
+      let result = run();
+      // About the whole day: offered, as a server with a model would, from the stand-in above.
+      if (result.intent) {
+        const actions = result.intent === 'plan' ? samplePlan(result.tasks, new Date()) : sampleSickDay(result.tasks, new Date(), result.reply.lang);
+        if (actions.length) result = run({ kind: result.intent, actions });
+      }
       store(a, result.ops);
       return { ...news(a, since, rejected), reply: result.reply, context: result.context };
+    }),
+    plan: () => request((w) => {
+      const replica = createReplica();
+      replica.load(Object.values(mine(w).records).filter((r) => r.kind !== 'message'));
+      const actions = samplePlan(replica.engine.getTasks(), new Date());
+      return { offer: actions.length ? { kind: 'plan' as const, say: '', actions } : null };
     }),
   };
 }

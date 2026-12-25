@@ -2,7 +2,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import type { AiConfig } from '../config.ts';
-import { ANSWER_SCHEMA, SYSTEM, userContent, type Question } from './prompt.ts';
+import { ANSWER_SCHEMA, systemFor, userContent, type Question } from './prompt.ts';
 import { AiFailure } from './failure.ts';
 import type { Provider } from './index.ts';
 
@@ -22,8 +22,8 @@ export function createAnthropic(config: AiConfig, fetcher?: typeof fetch): Provi
       response = await client.messages.parse({
         model: config.model,
         max_tokens: 16000,
-        // The instructions never change, so they can be read from the cache.
-        system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+        // The instructions for each kind of question never change, so they can be read from the cache.
+        system: [{ type: 'text', text: systemFor(question.mode), cache_control: { type: 'ephemeral' } }],
         messages: [{ role: 'user', content: userContent(question) }],
         // A short message about a to-do list: quick is worth more here than deep.
         output_config: { effort: 'low', format },

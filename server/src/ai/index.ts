@@ -9,9 +9,10 @@
 import type { AiConfig } from '../config.ts';
 import { createAnthropic } from './anthropic.ts';
 import { createOpenAi } from './openai.ts';
-import { readAnswer, type Question, type TaskBrief } from './prompt.ts';
+import { readAnswer, type Answer, type Question, type TaskBrief } from './prompt.ts';
 
-export type { Question, TaskBrief } from './prompt.ts';
+export type { Answer, Mode, Question, TaskBrief } from './prompt.ts';
+export { fillName } from './prompt.ts';
 
 export { AiFailure } from './failure.ts';
 
@@ -20,8 +21,8 @@ export type Provider = (question: Question) => Promise<unknown>;
 
 export interface TaskForModel extends Omit<TaskBrief, 'ref'> { id: string }
 export interface Interpreter {
-  /** Actions for a message, not yet checked, or null when the model has none to offer. */
-  interpret(input: Omit<Question, 'tasks'> & { tasks: TaskForModel[] }): Promise<unknown[] | null>;
+  /** Actions for a message (or for a plan, or a sick day: see `mode`), not yet checked, or null when the model has none to offer. */
+  interpret(input: Omit<Question, 'tasks'> & { tasks: TaskForModel[] }): Promise<Answer | null>;
 }
 
 export function createInterpreter(config: AiConfig | null, { fetch: fetcher, provider }: { fetch?: typeof fetch; provider?: Provider } = {}): Interpreter | null {

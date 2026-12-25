@@ -1,13 +1,14 @@
 export { createClient } from './client.js';
 export { createApi, ApiError } from './api.js';
 export { createReplica, DEFAULT_SETTINGS } from './replica.js';
-export { runMessage, undoableReply, replyId, userMessage, MAX_MESSAGE, MAX_CONTEXT } from './message.js';
+export { runMessage, undoableReply, replyId, userMessage, openOffer, makeOffer, cleanSay, MAX_MESSAGE, MAX_CONTEXT } from './message.js';
 export { checkOp, mergeOp, keyOf, canonical, isDeleted, lastChange, LANGUAGES } from './records.js';
 export { generateId, deriveId } from './ids.js';
-export { TaskError, PRIORITIES, ALERT_REPEATS, STAGE_COLORS, LOCKED_STAGES, TODO_STAGE, DONE_STAGE, MAX_STAGES } from './tasks.js';
+export { TaskError, MAX_DRAFT, cleanDraft, PRIORITIES, ALERT_REPEATS, STAGE_COLORS, LOCKED_STAGES, TODO_STAGE, DONE_STAGE, MAX_STAGES } from './tasks.js';
 export * from './dates.js';
 export { nthOfMonth, isLastOfMonth, nextOccurrence, normalizeRepeat, MAX_EVERY, MAX_LIMIT } from './recurrence.js';
 export { translate, plural, formatNumber, offsetLabel, repeatLabel, weekdayName, span, unitName, capital, stageNames, isRTL, pickLanguage, LANGUAGE_LIST } from './i18n/index.js';
-export { notices, isWaiting } from './notice.js';
-export { checkActions, MAX_ACTIONS } from './actions.js';
+export { notices, isWaiting, planDue, PLAN_DECLINES } from './notice.js';
+export { checkActions, hasFixedTime, offerActions, planScope, sickActions, MAX_ACTIONS, MAX_OFFER } from './actions.js';
+export { dayIntent } from './sense.js';
 export { detectLanguage } from './detect.js';

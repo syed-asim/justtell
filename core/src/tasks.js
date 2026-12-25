@@ -12,11 +12,14 @@ import { generateId, deriveId } from './ids.js';
 
 const PRIORITIES = ['low', 'medium', 'high'];
 const STATUSES = ['pending', 'completed'];
-const EDITABLE_FIELDS = ['title', 'description', 'dueDate', 'dueTime', 'priority', 'stage', 'reminderEnabled', 'reminderOffset', 'reminderAt', 'category', 'tags', 'repeat', 'alarmSound', 'alertRepeat'];
+const EDITABLE_FIELDS = ['title', 'description', 'dueDate', 'dueTime', 'priority', 'stage', 'reminderEnabled', 'reminderOffset', 'reminderAt', 'category', 'tags', 'repeat', 'alarmSound', 'alertRepeat', 'draft'];
 /** How often an unanswered reminder alerts again (minutes; 0 = once). */
 const ALERT_REPEATS = [0, 1, 2, 5, 10, 15, 30, 60];
 const MAX_REMINDER_OFFSET = 43200; // 30 days, in minutes
 const MAX_SAID = 300;
+export const MAX_DRAFT = 1000;
+/** A message written for the person to send: plain text, a few short paragraphs at most. */
+export const cleanDraft = (v) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_DRAFT).trim() : '') || null;
 /** Parts of a task the assistant can fill in by itself. Shown as a guess until the person sets them. */
 const GUESSABLE = ['date', 'time'];
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
@@ -298,6 +301,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       else out.alertRepeat = n === 0 ? 0 : ALERT_REPEATS.slice(1).reduce((best, v) => (Math.abs(v - n) < Math.abs(best - n) ? v : best), 1);
     }
     if (has(input, 'said')) out.said = typeof input.said === 'string' && input.said.trim() ? input.said.replace(/\s+/g, ' ').trim().slice(0, MAX_SAID) : null;
+    if (has(input, 'draft')) out.draft = cleanDraft(input.draft);
     if (has(input, 'guessed')) out.guessed = [...new Set((Array.isArray(input.guessed) ? input.guessed : []).filter((g) => GUESSABLE.includes(g)))];
     if (has(input, 'tags')) {
       const list = Array.isArray(input.tags) ? input.tags : [];
@@ -380,6 +384,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       alertRepeat: value.alertRepeat ?? 0,
       said: value.said ?? null,
       guessed: value.guessed ?? [],
+      draft: value.draft ?? null,
     };
     // A repeat rule keeps its start date and count; it needs a due date to follow.
     if (raw.repeat && task.dueDate) task.repeat = recurrence.normalizeRepeat(raw.repeat, task.dueDate).value;
@@ -479,6 +484,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       alertRepeat: value.alertRepeat ?? 0,
       said: value.said ?? null,
       guessed: (value.guessed ?? []).filter((g) => (g === 'date' ? dueDate : dueTime)),
+      draft: value.draft ?? null,
     };
     while (tasks.some((t) => t.id === task.id)) task.id = newId();
     if (task.repeat) {
@@ -580,7 +586,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
         const copy = { ...copyTask(task), id: deriveId(`${task.id}|${task.dueDate}|${task.repeat.count || 0}`), status: 'completed', stage: DONE_STAGE, completedAt: now, updatedAt: now, repeat: null, alarmSound: false, alertRepeat: 0, reminderEnabled: false, reminderOffset: null, reminderAt: null };
         while (tasks.some((t) => t.id === copy.id)) copy.id = generateId();
         const shift = dayDiff(step.next, parseDateKey(task.dueDate));
-        const next = { ...task, dueDate: step.next, stage: TODO_STAGE, updatedAt: now, repeat: { ...task.repeat, count: step.count } };
+        const next = { ...task, dueDate: step.next, stage: TODO_STAGE, updatedAt: now, repeat: { ...task.repeat, count: step.count }, draft: null };
         // A reminder at a fixed date & time moves along with the task.
         if (next.reminderOffset === 'custom' && next.reminderAt) { const r = new Date(next.reminderAt); r.setDate(r.getDate() + shift); next.reminderAt = r.toISOString(); }
         next.reminderAt = computeReminderAt(next);

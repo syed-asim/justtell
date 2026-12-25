@@ -5,6 +5,8 @@
  * The word lists are per language and written naturally; everything else is shared by
  * english.js and multilang.js.
  */
+import { normalize } from './normalize.js';
+
 /** How long a time or a day on its own still belongs to the task before it. */
 export const FOLLOW_UP_MS = 10 * 60_000;
 
@@ -80,4 +82,61 @@ export function twinOf(tasks, wordsOf, input) {
   if (exact) return { task: exact };
   const open = same.find((t) => (t.dueDate === dueDate && !t.dueTime) || !t.dueDate);
   return open ? { task: open, fill: { dueDate, ...(dueTime ? { dueTime } : {}) } } : null;
+}
+
+/**
+ * Things said about the whole day, not about one task:
+ *   sick  "I'm sick today": today's tasks can wait
+ *   plan  "plan my day", "what should I do first?"
+ * The whole message has to be one of these sentences, in any of the languages, so that
+ * "call the doctor, I'm sick" is still a task. Written naturally; matched in normalized form.
+ */
+const DAY = {
+  today: "today|hoy|aujourd'?hui|hoje|heute|hari ini|сегодня|اليوم|आज|آج|আজ|今天|aaj|aj",
+  sick: [
+    "i(?:'?m| am)(?: (?:really|so|very|quite|a bit|a little|too|feeling))* (?:sick|ill|unwell|poorly|not (?:feeling )?(?:so |very |too )?(?:well|good|great)|under the weather|down with (?:a |the )?(?:flu|cold|fever))",
+    "i(?: really| just)? (?:feel|am feeling|'?m feeling)(?: (?:really|so|very|quite|a bit))* (?:sick|ill|unwell|awful|terrible|rough)",
+    "i (?:don'?t|do not) feel (?:so |very |too )?(?:well|good|great)",
+    "i(?:'?ve| have)(?: got)? (?:a |the )?(?:flu|fever|cold|migraine|stomach bug)",
+    "(?:i(?:'?m| am) )?(?:calling|called) in sick|(?:i need |i(?:'?m| am) taking )?a sick day|sick day|(?:please )?clear my day|i can'?t do anything",
+    'estoy (?:muy )?(?:enferm[oa]|mal(?:it[oa])?|resfriad[oa])|me siento (?:muy )?mal|no me siento bien|me encuentro mal|tengo (?:gripe|fiebre)',
+    "je suis malade|je ne me sens pas (?:très )?bien|je me sens mal|j'ai (?:la grippe|de la fièvre)",
+    'estou doente|tô doente|não me sinto bem|não estou bem|estou mal|estou com (?:gripe|febre)',
+    "ich bin krank|ich bin erkältet|mir geht es nicht gut|mir geht'?s nicht gut|ich fühle mich (?:nicht gut|krank|schlecht)|ich habe (?:grippe|fieber)",
+    '(?:saya|aku) (?:lagi |sedang )?sakit|(?:lagi|sedang) sakit|(?:saya |aku )?(?:tidak|nggak|gak) enak badan|(?:saya|aku) demam',
+    'я заболела?|я болею|я больна?|я болен|мне плохо|я плохо себя чувствую|плохо себя чувствую|у меня (?:температура|грипп)|я простудил(?:ся|ась)',
+    'أنا مريضة?|أنا تعبانة?|لست بخير|مش كويسة?|أشعر بالمرض|عندي (?:حمى|انفلونزا|إنفلونزا)',
+    'मैं बीमार हूँ|मैं बीमार हूं|मेरी तबीयत (?:ख़राब|खराब) है|(?:मेरी )?तबीयत ठीक नहीं(?: है)?|मुझे बुखार है',
+    'میں بیمار ہوں|میری طبیعت خراب ہے|(?:میری )?طبیعت ٹھیک نہیں(?: ہے)?|مجھے بخار ہے',
+    'আমি অসুস্থ|আমার শরীর খারাপ|(?:আমার )?শরীর (?:ভালো|ভাল) নেই|আমার জ্বর(?: হয়েছে)?',
+    '我生病了|我病了|我不舒服|身体不舒服|我发烧了|我感冒了',
+    '(?:main|mein|mai) (?:bimar|bimaar|beemar) (?:hun|hoon|hu)|meri tabiyat kharab hai|(?:meri )?tabiyat (?:theek|thik) (?:nahi|nahin)(?: hai)?|mujhe bukhar hai',
+  ].join('|'),
+  plan: [
+    "(?:(?:please|can you|could you) )?(?:plan|organi[sz]e|sort out|sort) (?:my day|the day|my today|today)(?: for me)?(?: please)?|(?:help me )?plan(?: my day)?|make (?:me )?a plan(?: for today| for the day)?",
+    "what (?:should|do|shall|can) i do (?:first|now|next)|where (?:do|should|shall) i start|what(?:'s| is) the (?:best )?(?:plan|order)(?: for (?:today|the day))?|what comes first",
+    'planifica mi día|organiza mi día|planea mi día|qué hago primero|por dónde empiezo|qué debo hacer primero',
+    'planifie ma journée|organise ma journée|par quoi je commence|par où commencer|que dois-je faire en premier',
+    'planeja o meu dia|planeje (?:o )?meu dia|organiza o meu dia|organize (?:o )?meu dia|por onde começo|o que faço primeiro',
+    'plane meinen tag|plan meinen tag|organisiere meinen tag|womit fange ich an|womit soll ich anfangen|was soll ich zuerst (?:machen|tun)',
+    'rencanakan hari (?:saya|ku)|rencanakan hariku|atur hari (?:saya|ku)|atur hariku|mulai dari mana|apa yang harus (?:saya|aku) kerjakan (?:dulu|dahulu)',
+    'спланируй мой день|распланируй мой день|составь план на день|с чего (?:мне )?начать|что (?:мне )?(?:с)?делать сначала',
+    'خطط يومي|نظم يومي|رتب يومي|بماذا أبدأ|من أين أبدأ|ماذا أفعل أولا',
+    'मेरा दिन प्लान करो|मेरे दिन की योजना बनाओ|आज का प्लान बनाओ|पहले क्या करूँ|पहले क्या करूं|कहाँ से शुरू करूँ|कहां से शुरू करूं',
+    'میرا دن پلان کرو|میرے دن کا منصوبہ بناؤ|آج کا پلان بناؤ|پہلے کیا کروں|کہاں سے شروع کروں',
+    'আমার দিন পরিকল্পনা করো|আজকের পরিকল্পনা করো|আজকের প্ল্যান করো|আগে কী করব|আগে কি করব|কোথা থেকে শুরু করব',
+    '安排我的一天|规划我的一天|计划我的一天|帮我安排今天|帮我计划今天|我先做什么|先做什么|从哪里开始',
+    'mera din plan (?:karo|kar do)|aaj ka plan banao|pehle kya (?:karun|karoon|karu)|kahan se shuru (?:karun|karoon|karu)',
+  ].join('|'),
+};
+/** normalize() for a pattern, leaving its escapes alone (the same as multilang.js does for its word lists). */
+const norm = (source) => source.replace(/\\[pP]\{[^}]*\}|\\.|[^\\]+/g, (m) => (m[0] === '\\' ? m : normalize(m)));
+const around = (words) => new RegExp(`^(?:(?:${norm(DAY.today)})[\\s,]*)?(?:${norm(words)})(?:[\\s,]*(?:${norm(DAY.today)}))?$`, 'u');
+const DAY_RE = { sick: around(DAY.sick), plan: around(DAY.plan) };
+
+/** 'sick', 'plan' or null. */
+export function dayIntent(text) {
+  const s = normalize(String(text ?? '')).replace(/[\s.!?…]+$/u, '').replace(/^[\s,¿¡]+/u, '').replace(/\s+/g, ' ');
+  if (!s || s.length > 80) return null;
+  return DAY_RE.sick.test(s) ? 'sick' : DAY_RE.plan.test(s) ? 'plan' : null;
 }

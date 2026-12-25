@@ -69,6 +69,7 @@ export function TaskRow({ task, now, onOpen, onMove, grouped, last, showStage }:
     task.repeat && !done ? <Meta key="repeat" icon="repeat" text={repeatLabel(task.repeat, language, { short: true })} /> : null,
     alarm ? <Meta key="alarm" icon="alarm" /> : null,
     stage ? <View key="stage" style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}><View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: stageColor(stage.color) }} /><T kind="small" color="muted" numberOfLines={1}>{stage.name}</T></View> : null,
+    task.draft && !done ? <Meta key="draft" icon="message" text={t('draft.ready')} color="accentInk" /> : null,
     task.category ? <Meta key="category" icon="tag" text={task.category} /> : null,
     task.description ? <Meta key="notes" icon="notes" /> : null,
   ].filter(Boolean);

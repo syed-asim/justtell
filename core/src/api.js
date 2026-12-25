@@ -41,5 +41,7 @@ export function createApi({ baseUrl, getToken = () => null, fetch = globalThis.f
     exportData: () => request('GET', '/v1/export'),
     sync: (body) => request('POST', '/v1/sync', body, { ms: 20_000 }),
     message: (body) => request('POST', '/v1/messages', body),
+    // A model may take a while to answer.
+    plan: (body) => request('POST', '/v1/plan', body, { ms: 30_000 }),
   };
 }

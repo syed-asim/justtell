@@ -3,7 +3,7 @@
  * "chat completions" protocol (Ollama, LM Studio, llama.cpp, vLLM and others do).
  */
 import type { AiConfig } from '../config.ts';
-import { JSON_ONLY, SYSTEM, firstObject, userContent, type Question } from './prompt.ts';
+import { JSON_ONLY, firstObject, systemFor, userContent, type Question } from './prompt.ts';
 import { AiFailure } from './failure.ts';
 import type { Provider } from './index.ts';
 
@@ -17,7 +17,7 @@ export function createOpenAi(config: AiConfig, fetcher: typeof fetch = fetch): P
   async function post(question: Question) {
     const body = {
       model: config.model,
-      messages: [{ role: 'system', content: `${SYSTEM}\n\n${JSON_ONLY}` }, { role: 'user', content: userContent(question) }],
+      messages: [{ role: 'system', content: `${systemFor(question.mode)}\n\n${JSON_ONLY}` }, { role: 'user', content: userContent(question) }],
       ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
     };
     try {

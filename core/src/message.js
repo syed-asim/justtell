@@ -5,7 +5,7 @@
  * It is synchronous on purpose: the language (and, on the server, the time zone) is set
  * for the length of the call, so requests can't affect each other.
  */
-import { getLocale, setLocale } from './dates.js';
+import { getLocale, setLocale, todayKey } from './dates.js';
 import { deriveId, generateId } from './ids.js';
 import { createEnglish } from './english.js';
 import { createMultilang } from './multilang.js';
@@ -13,7 +13,8 @@ import { detectLanguage } from './detect.js';
 import { translate } from './i18n/index.js';
 import { createReporter } from './report.js';
 import { checkOp, isDeleted, keyOf } from './records.js';
-import { checkActions, runActions } from './actions.js';
+import { MAX_OFFER, checkActions, offerActions, runActions, sickActions } from './actions.js';
+import { dayIntent } from './sense.js';
 
 export const MAX_MESSAGE = 1000;
 export const replyId = (messageId) => deriveId(`${messageId}|reply`);
@@ -31,7 +32,7 @@ function localeFor(lang, deviceLocale) {
 
 const UNDO_STEPS = 5;
 const UNDO_SIZE = 60_000; // characters, all steps together
-export const MAX_CONTEXT = 80_000; // the phone keeps it and sends it along with each message
+export const MAX_CONTEXT = 100_000; // the phone keeps it and sends it along with each message
 const LOG_SIZE = 15_000; // a message holds 20,000 bytes of log
 
 /**
@@ -106,6 +107,34 @@ function undo(replica, steps) {
   return { ops, log };
 }
 
+/* ---------- Proposals ---------- */
+
+/**
+ * What the assistant suggests itself (a plan for the day, clearing a sick day) changes
+ * nothing until the person says yes. Until then it waits in the context, on the phone:
+ *   { id, kind: 'plan' | 'sick' | 'changes', say, actions, day, asked, unasked? }
+ * `actions` is a list from actions.js; `asked`: a typed "yes" or "no" answers it (its
+ * buttons always do); `unasked`: it came by itself, not as the answer to a message. It
+ * lasts for the day it was made on.
+ */
+const OFFER_KINDS = ['plan', 'sick', 'changes'];
+const OFFER_SIZE = 16_000;
+
+/** One line of plain text: what a model may write as the sentence of a proposal. */
+export const cleanSay = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200).trim() : '');
+
+export function makeOffer({ id, kind, say, actions, day = todayKey(), unasked = false }) {
+  let list = actions.slice(0, MAX_OFFER);
+  while (list.length > 1 && JSON.stringify(list).length > OFFER_SIZE) list = list.slice(0, -1);
+  return { id, kind, say, actions: list, day, asked: true, ...(unasked ? { unasked: true } : {}) };
+}
+
+/** The proposal that is still waiting for an answer today, or null. */
+export function openOffer(context, now = new Date()) {
+  const o = context?.offer;
+  return o && OFFER_KINDS.includes(o.kind) && Array.isArray(o.actions) && o.actions.length && o.day === todayKey(now) ? o : null;
+}
+
 /** As many entries as a message can hold. */
 function fitting(log) {
   let size = 0;
@@ -116,10 +145,13 @@ function fitting(log) {
  * `actions`: a list from actions.js to carry out in place of reading the text (chosen by a
  * hosted model, or by a suggestion the person accepted). `quiet`: nobody typed anything, so
  * the reply doesn't answer a message.
+ * `propose`: { kind, say, actions } from a hosted model, to offer instead of doing it.
+ * `answer`: { yes, skip } to the open proposal, from its buttons; `skip` lists the lines to leave out.
  *
- * @returns {{ ops: object[], reply: object, context: object, unclear: boolean }} `unclear`: nothing in the message was understood.
+ * @returns {{ ops: object[], reply: object, context: object, unclear: boolean, intent: 'sick' | 'plan' | null }}
+ * `unclear`: nothing in the message was understood. `intent`: the message was about the whole day (see sense.js).
  */
-export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, quiet = false }) {
+export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, quiet = false, propose = null, answer = null }) {
   const { engine } = replica;
   const appLanguage = replica.currentLanguage();
   const { lang, replyLang } = detectLanguage(text, appLanguage);
@@ -136,7 +168,42 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     const steps = Array.isArray(context?.undo) ? JSON.parse(JSON.stringify(context.undo)) : [];
     let undone = null;
     let result;
-    if (actions) {
+    let intent = null;
+    const offer = openOffer(context);
+    // A message about something else leaves the proposal to its buttons.
+    let nextOffer = offer ? { ...offer, asked: false } : null;
+    const quietly = () => reporter.setContext({ ...context, pending: null, queue: [] });
+    const suggest = (kind, sentence, list) => {
+      nextOffer = makeOffer({ id: replyId(id), kind, say: sentence, actions: list });
+      quietly();
+      return { message: sentence, actionLog: [], queries: [] };
+    };
+    /** Yes: what is left of the proposal is carried out, as one step that can be undone. */
+    const settle = (yes, skip = []) => {
+      nextOffer = null;
+      quietly();
+      if (!yes) return say('offerLeft');
+      const all = new Map(engine.getTasks().map((x) => [x.id, x]));
+      const live = offer.actions.filter((a, i) => !skip.includes(i) && (!a.id || (offer.kind === 'changes' ? all.has(a.id) : all.get(a.id)?.status === 'pending')));
+      if (!live.length) return say('offerGone');
+      try {
+        const done = runActions({ engine, assistant, actions: checkActions(live, [...all.keys()], MAX_OFFER), replyLang, summary: { plan: 'planned', sick: 'cleared' }[offer.kind] || null });
+        reporter.setContext({ ...context, pending: null, queue: [], lastTaskId: done.lastTaskId || context?.lastTaskId || null });
+        return done;
+      } catch (e) {
+        if (!String(e?.message).startsWith('action:')) console.error(e);
+        return say('failed');
+      }
+    };
+    const typed = text.trim();
+    const offered = !answer && !actions && propose && OFFER_KINDS.includes(propose.kind) ? offerActions(propose.kind, propose.actions, engine.getTasks()) : [];
+    if (answer) result = offer ? settle(Boolean(answer.yes), Array.isArray(answer.skip) ? answer.skip : []) : say('offerGone');
+    else if (!actions && offer?.asked && (assistant.says.yes(typed) || assistant.says.no(typed))) result = settle(assistant.says.yes(typed));
+    else if (offered.length) {
+      const n = new Set(offered.map((a) => a.id).filter(Boolean)).size;
+      const fallback = propose.kind === 'plan' ? say('planSay') : propose.kind === 'sick' ? say('sickSay') : say(offered.some((a) => a.do === 'delete') ? 'deleteMany' : 'confirmMany', { n });
+      result = suggest(propose.kind, (propose.kind === 'changes' ? '' : cleanSay(propose.say)) || fallback.message, offered);
+    } else if (actions) {
       // Checked here as well, against the tasks as they are now.
       try {
         result = runActions({ engine, assistant, actions: checkActions(actions, engine.getTasks().map((x) => x.id)), replyLang });
@@ -151,6 +218,15 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
       result = undone.log.length > 1 ? say('undoneMany', { n: undone.log.length }) : first ? say(['RESTORED', 'REOPENED'].includes(first.type) ? 'restored' : 'undone', { title: first.title }) : undone.ops.length ? say('okay') : say('nothingToUndo');
       result.actionLog = undone.log;
       reporter.setContext({ ...context, pending: null, queue: [], lastTaskId: undone.log.find((e) => e.type !== 'DELETED')?.taskId || null });
+    } else if ((intent = dayIntent(text)) === 'sick') {
+      const list = sickActions(engine.getTasks());
+      result = list.length ? suggest('sick', say('sickSay').message, list) : say('sickNone');
+      if (!list.length) quietly();
+    } else if (intent === 'plan' && !assistant.probe(text).query) {
+      // Without a model there is no plan to offer: the day as it is, in order. ("What do I do first?" has its own answer in the rules.)
+      const found = engine.queryTasks('today', { limit: 20 }, new Date());
+      result = { message: translate(replyLang, found.total ? 'a.summary' : 'a.nothingPlanned'), actionLog: [], queries: found.total ? [{ filter: 'today', label: translate(replyLang, 'filter.today'), tasks: found.tasks, total: found.total }] : [] };
+      quietly();
     } else {
       try {
         result = reporter.process(text);
@@ -174,7 +250,7 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     let history = undone ? steps.slice(0, -1) : ops.length ? [...steps, { reply: replyId(id), changes: reverse(ops, before) }].slice(-UNDO_STEPS) : steps;
     while (history.length && JSON.stringify(history).length > UNDO_SIZE) history = history.slice(1);
     ops.push(replica.put('message', replyId(id), { body }));
-    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history }, unclear: Boolean(result.unclear) };
+    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history, ...(nextOffer ? { offer: nextOffer } : {}) }, unclear: Boolean(result.unclear), intent };
   } finally {
     engine.setIdSource(null);
     setLocale(localeBefore);

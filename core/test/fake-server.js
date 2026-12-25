@@ -1,9 +1,10 @@
 /** The server's behaviour in memory, for testing the phone's side without a network. */
 import { checkOp, createReplica, keyOf, mergeOp, replyId, runMessage, ApiError } from '../src/index.js';
 
-export function createFakeServer({ now = Date.now, page = 500 } = {}) {
+/** `planner`: stands in for the server's model: gets the stored tasks, returns { say, actions } or null. */
+export function createFakeServer({ now = Date.now, page = 500, planner = null } = {}) {
   const records = new Map(); let rev = 0;
-  const calls = { sync: 0, message: 0 };
+  const calls = { sync: 0, message: 0, plan: 0 };
   let failure = null; // 'down': never arrives; 'lost': handled, but the answer never arrives
   const store = (ops) => {
     const rejected = [];
@@ -29,15 +30,30 @@ export function createFakeServer({ now = Date.now, page = 500 } = {}) {
     records, calls, fail: (mode) => { failure = mode; },
     api: {
       sync: ({ since, ops }) => { calls.sync++; return wire(() => answer(since, store(ops))); },
+      plan: ({ language }) => {
+        calls.plan++;
+        return wire(() => {
+          const replica = createReplica({ now, language });
+          replica.load([...records.values()].filter((r) => r.kind !== 'message'));
+          const made = planner ? planner(replica.engine.getTasks()) : null;
+          return { offer: made ? { kind: 'plan', ...made } : null };
+        });
+      },
       message: ({ id, text, context, language, locale, since, ops }) => {
         calls.message++;
         return wire(() => {
           const rejected = store(ops);
           const done = records.get(keyOf('message', replyId(id)));
           if (done) return { ...answer(since, rejected), reply: { id: replyId(id), ...done.data.body }, context };
-          const replica = createReplica({ now, language });
-          replica.load([...records.values()].filter((r) => r.kind !== 'message'));
-          const result = runMessage({ replica, id, text, context, locale });
+          const run = (more = {}) => {
+            const replica = createReplica({ now, language });
+            replica.load([...records.values()].filter((r) => r.kind !== 'message'));
+            return [runMessage({ replica, id, text, context, locale, ...more }), replica];
+          };
+          let [result, replica] = run();
+          // As the real server does with a model: asked for a plan, it offers what the model suggests.
+          const made = planner && result.intent === 'plan' ? planner(replica.engine.getTasks()) : null;
+          if (made) [result] = run({ propose: { kind: 'plan', ...made } });
           store(result.ops);
           return { ...answer(since, rejected), reply: result.reply, context: result.context };
         });
