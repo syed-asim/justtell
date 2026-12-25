@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createReplica, toDateKey, toTimeKey, addDays, type TaskInput } from '@justtell/core';
 import { morningMessage } from '@justtell/core';
-import { MAX_PLANNED, planMorning, planReminders, wishOf } from '../src/reminders/plan.ts';
+import { MAX_PLANNED, firstTime, planMorning, planReminders, readAnswer, wishOf } from '../src/reminders/plan.ts';
 
 const now = new Date(2026, 2, 11, 10, 0); // a Wednesday
 const day = (n: number) => toDateKey(addDays(now, n));
@@ -109,4 +109,46 @@ test('the morning message: its button asks for a plan, typed words are sent as t
   assert.deepEqual(wishOf({ action: 'plan', morning: '2026-03-11' }, on), { do: 'say', text: 'Plan my day', about: null });
   assert.deepEqual(wishOf({ action: 'tell', text: 'I am sick today', morning: '2026-03-11' }, on), { do: 'say', text: 'I am sick today', about: null });
   assert.deepEqual(wishOf({ action: 'expo.modules.notifications.actions.DEFAULT', morning: '2026-03-11' }, on), { do: 'home' });
+});
+
+const DEFAULT = 'expo.modules.notifications.actions.DEFAULT';
+const handed = (content: object, more: object = {}) => ({ actionIdentifier: 'done', notification: { date: 1, request: { identifier: 'jt|t1|123|abc', trigger: null, content: { title: 'Dentist', body: 'Due today', ...content } } }, ...more });
+
+test('an answer reads the same from the open app and from the background task', () => {
+  const expected = { id: 'jt|t1|123|abc', action: 'done', text: null, taskId: 't1', morning: null, reply: false };
+  // The open app gets the notification's data unpacked; the background task on Android still as text.
+  assert.deepEqual(readAnswer(handed({ data: { taskId: 't1' } })), expected);
+  assert.deepEqual(readAnswer(handed({ dataString: '{"taskId":"t1"}' })), expected);
+  assert.deepEqual(readAnswer(handed({ data: null, dataString: '{"taskId":"t1"}' })), expected);
+  assert.deepEqual(readAnswer({ ...handed({ dataString: '{"taskId":"t1"}' }), actionIdentifier: 'tell', userText: 'they never picked up' }), { ...expected, action: 'tell', text: 'they never picked up' });
+  assert.deepEqual(readAnswer({ ...handed({ dataString: '{"morning":"2026-03-11"}' }), actionIdentifier: 'tell', userText: 'I am sick' }), { ...expected, action: 'tell', text: 'I am sick', taskId: null, morning: '2026-03-11' });
+  assert.deepEqual(readAnswer({ ...handed({ data: { reply: true } }), actionIdentifier: DEFAULT }), { ...expected, action: DEFAULT, taskId: null, reply: true });
+});
+
+test('what is not an answer to one of our notifications is left alone', () => {
+  for (const raw of [null, undefined, 'x', {}, { actionIdentifier: 'done' }, { actionIdentifier: 'done', notification: null }, handed({}), handed({ dataString: 'not json' }), handed({ data: { taskId: 7 } }), handed({ data: { other: 'x' } }),
+    { notification: { request: { identifier: 'x', content: { data: { taskId: 't1' } } } } }, { notification: null, data: { dataString: '{}' } }]) {
+    assert.equal(readAnswer(raw), null, JSON.stringify(raw));
+  }
+});
+
+test('a tap on the assistant’s reply shows the first screen, whatever else it says', () => {
+  const on = { pending: true, planWords: 'Plan my day' };
+  assert.deepEqual(wishOf({ action: DEFAULT, reply: true }, on), { do: 'home' });
+  assert.deepEqual(wishOf({ action: 'tell', text: 'again', reply: true }, on), { do: 'home' });
+});
+
+test('the same answer is carried out once, also when the phone hands it over again later', () => {
+  const kept = new Map<string, string>();
+  const store = { get: (k: string) => kept.get(k) ?? null, set: (k: string, v: string | null) => { if (v === null) kept.delete(k); else kept.set(k, v); } };
+  assert.equal(firstTime('jt|t1|123|abc|done', store), true);
+  assert.equal(firstTime('jt|t1|123|abc|done', store), false);
+  assert.equal(firstTime('jt|t1|123|abc|tell', store), true); // another button on the same notification
+  assert.equal(firstTime('jt|t1|999|abc|done', store), true); // the next reminder for the same task
+  for (let i = 0; i < 60; i++) firstTime(`k${i}`, store);
+  assert.equal(JSON.parse(kept.get('answered')!).length, 40); // it doesn't grow for ever
+  assert.equal(firstTime('k59', store), false);
+  // Whatever was kept there before, it starts again without failing.
+  kept.set('answered', 'not json'); assert.equal(firstTime('a', store), true);
+  kept.set('answered', '{"a":1}'); assert.equal(firstTime('a', store), true);
 });

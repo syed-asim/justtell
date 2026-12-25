@@ -15,14 +15,39 @@ You need Node 22.18 or newer.
 ```sh
 npm install
 npm run server     # first window
-npm run app        # second window: press w for the browser, or scan the code with Expo Go
+npm run app        # second window: press w for the browser
 ```
 
-Nothing else has to be set up. The server keeps its data in `server/data`, and the sign-in code appears in the app instead of being sent. A phone has to be on the same Wi-Fi as the computer.
+Nothing else has to be set up. The server keeps its data in `server/data`, and the sign-in code appears in the app instead of being sent.
 
 `npm run preview -w @justtell/app` builds `app/dist/preview`, a page that shows the app without any server.
 
 `npm test` runs all tests, `npm run check` the type checks. To run the server's tests on a real PostgreSQL, set `TEST_DATABASE_URL` to an **empty** database: they erase it.
+
+## Test it on a phone
+
+The app needs a build of its own for this: sharing into the app, Google sign-in and reminder buttons that work while the app is closed are not part of the Expo Go app. Expo's build service makes one (a free account is enough for Android; an iPhone build needs an Apple developer account):
+
+```sh
+npm install -g eas-cli
+cd app
+eas login
+eas init           # once: links the app to your Expo account and notes it in app.json
+```
+
+**With the server on your computer**, nothing has to be online:
+
+1. `eas build --profile development --platform android` (or `ios`), and install what it gives you on the phone.
+2. On the computer: `npm run server` and `npm run app`. The phone has to be on the same Wi-Fi.
+3. Open the app on the phone and scan the code that `npm run app` shows.
+
+The microphone and everything that needs a model appear once `server/.env` has `SPEECH_PROVIDER` and `AI_PROVIDER` (below); restart the server after changing it.
+
+**With the server online**, the way people will use it:
+
+1. Put the server online (next section).
+2. In `app/eas.json`, under `build` → `base` → `env`, set `EXPO_PUBLIC_API_URL` to its `https://` address. A build without it stops and says so. `APP_ID` and the Google client ids go in the same place; `app/.env` is only read on your computer.
+3. `eas build --profile preview --platform android` gives a file to install on any Android phone. For iPhones, register the phones first with `eas device:create`, then `--platform ios`.
 
 ## Put the server online
 
@@ -42,8 +67,8 @@ The server says at start what is missing, and creates its tables itself.
 ## Put the app in the stores
 
 1. Choose your own `APP_ID` before the first release. It can never change afterwards.
-2. In `app/.env` set `EXPO_PUBLIC_API_URL` to your server's HTTPS address.
-3. In `app/`, run `npx eas-cli build --platform all` (needs a free Expo account), or `npm run ios` / `npm run android` with Xcode or Android Studio.
+2. In `app/eas.json`, under `build` → `base` → `env`, set `APP_ID` and `EXPO_PUBLIC_API_URL`, your server's HTTPS address. (With Xcode or Android Studio instead of Expo's build service, they go in `app/.env`.)
+3. In `app/`, run `eas build --profile production --platform all`, then `eas submit`. Or `npm run ios` / `npm run android` with Xcode or Android Studio.
 
 - Google sign-in needs such a build; it isn't part of Expo Go. For Android, add the build's SHA-1 fingerprint in the Google console.
 - Both stores ask for a privacy policy. Deleting the account from inside the app, which both require, is in Settings.
@@ -61,8 +86,8 @@ The server says at start what is missing, and creates its tables itself.
 - **From a text or a photo.** With a model on the server, “+” next to the message box takes a photo of a note or a letter, a photo you choose, or a text you paste; on a phone, “Share → JustTell” from another app does the same with a text or a picture. The model reads it once and what it finds is listed on Today, each task with the words it came from; a dotted underline marks a date or time the text didn't say, and what couldn't be read for certain is asked as a question. Nothing is added before “Add 3 tasks”. A photo is made smaller on the phone first. A shared link is offered as one task as it is: the page behind it is never fetched. Without a model, a short shared line is simply told to the assistant, a longer text is offered as one task named after its first line, and photos can't be read. `core/src/client.js` (`read`), `server/src/assistant.ts`.
 - **What it notices.** Only from a person's own tasks, and at most one of each at a time: something done three times at a steady rhythm is offered as a repeat, and a task that starts with “waiting for…” is asked about when its day comes. “Not now” ends an offer for good. `core/src/notice.js`.
 - **Languages.** `core/src/packs` holds the words and phrases (`status.js`: how people say that something is done, started, waiting…), `core/src/i18n` the texts of the app, `core/test/report-cases.js` and `language-cases.js` the sentences every language must understand.
-- **Reminders** are set on the phone itself, so they ring without a connection. Phones allow a limited number, so the next 60 are set, and renewed whenever the app is opened. A reminder has “Done”, “Snooze” and “Answer”: what you type there (“moved to Friday”, “they never picked up”) is told to the assistant as being about that task, also from the lock screen.
-- **The morning message.** With a model on the server, a day that holds several things without a time starts with one notification, half an hour before the reminders (8:00 at the latest): how many things, what comes first, and a “Plan my day” button. It is prepared on the phone when the app was last opened, without any push service, so it says what the app knew then; a phone on which the app hasn't been opened since the last one gets none. Settings has a switch for it, and turning the plan down twice in a row stops it too. `core/src/notice.js` (`morningMessage`), `app/src/reminders`.
+- **Reminders** are set on the phone itself, so they ring without a connection. Phones allow a limited number, so the next 60 are set, and renewed whenever the app is opened. A reminder has “Done”, “Snooze” and “Answer”: what you type there (“moved to Friday”, “they never picked up”) is told to the assistant as being about that task, also from the lock screen. On Android all three are carried out without opening the app, also when it is closed, and what the assistant made of a typed answer comes back as a quiet notification (`app/src/reminders/background.native.ts`). On an iPhone they open the app: it would only do them in place while the app is still in memory, and drop the tap otherwise.
+- **The morning message.** With a model on the server, a day that holds several things without a time starts with one notification, half an hour before the reminders (8:00 at the latest): how many things, what comes first, and the offer to plan the day (a button on iPhones; on Android a tap on the message opens the app, which offers the plan). It is prepared on the phone when the app was last opened, without any push service, so it says what the app knew then; a phone on which the app hasn't been opened since the last one gets none. Settings has a switch for it, and turning the plan down twice in a row stops it too. `core/src/notice.js` (`morningMessage`), `app/src/reminders`.
 - **Safety.** Codes last 10 minutes and allow 5 tries. Codes and sessions are stored only as fingerprints. On the phone, the session is in the system's secure storage. No analytics, tracking or advertising.
 
 ## The AI model (optional)
@@ -100,4 +125,4 @@ Lets people talk to the app. It is a setting of the server too, separate from th
 - **Limits.** `SPEECH_PER_DAY` recordings a day for one person (100 if not set); `SPEECH_TIMEOUT_MS` is how long to wait (30 seconds).
 - Speech models tend to make words up when they hear nothing, so the app measures the recording and doesn't send silence.
 
-Not there yet: seeing the words while you speak (that needs a streaming speech service), a morning message on a phone where the app wasn't opened the day before (that needs a push service), and widgets.
+Not there yet: seeing the words while you speak (that needs a streaming speech service), a morning message on a phone where the app wasn't opened the day before (that needs a push service), reminder buttons that work without opening the app on iPhones, and widgets.

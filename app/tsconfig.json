@@ -17,6 +17,7 @@
   "include": [
     "src",
     "test",
+    "index.ts",
     "app.config.ts"
   ]
 }

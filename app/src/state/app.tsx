@@ -3,14 +3,13 @@ import NetInfo from '@react-native-community/netinfo';
 import { reloadAppAsync } from 'expo';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState, I18nManager, Platform } from 'react-native';
-import { ApiError, createClient, isRTL, setLocale, translate, type Api, type Client, type Language, type SignIn, type User } from '@justtell/core';
+import { ApiError, isRTL, setLocale, translate, type Api, type Client, type Language, type SignIn, type User } from '@justtell/core';
 import { clearReminders } from '../reminders';
-import { createBackend } from './backend';
-import { deviceLanguage, deviceName, localeFor, timeZone } from './device';
+import * as account from './account';
+import { deviceLanguage, deviceName, localeFor } from './device';
 import { googleForget, googleIdToken } from './google';
 import { kv } from './kv';
 import { loadSession, saveSession, type Session } from './session';
-import { openStorage } from './storage';
 
 export type Phase = 'loading' | 'signedOut' | 'needsName' | 'ready';
 export type ThemeChoice = 'system' | 'light' | 'dark';
@@ -48,7 +47,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [server, setServer] = useState(() => ({ ai: kv.get('ai') === '1', voice: kv.get('voice') === '1', photo: kv.get('photo') === '1' }));
   const { ai, voice, photo } = server;
   const current = useRef<Session | null>(null);
-  const api = useMemo(() => createBackend(() => current.current?.token ?? null), []);
+  const api = useMemo(() => account.backend(), []);
 
   // The language is part of the synced settings; before signing in it is the phone's.
   const synced = useSyncExternalStore(client?.onChange ?? noSubscribe, () => client?.settings().language ?? null, () => null);
@@ -56,17 +55,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   setLocale(localeFor(language));
   const rtl = isRTL(language);
 
-  const keep = useCallback(async (next: Session | null) => { current.current = next; setSession(next); await saveSession(next); }, []);
+  const keep = useCallback(async (next: Session | null) => { current.current = next; account.setSession(next); setSession(next); await saveSession(next); }, []);
 
   const openAccount = useCallback(async (s: Session) => {
-    const next = createClient({
-      storage: openStorage(), api, language: (kv.get('language') as Language | null) || deviceLanguage(), timeZone,
-      locale: () => localeFor(next.settings().language || (kv.get('language') as string | null) || deviceLanguage()),
-    });
-    await next.init(s.user.id);
+    const next = await account.open(s.user.id);
     setClient(next);
     return next;
-  }, [api]);
+  }, []);
 
   useEffect(() => {
     let gone = false;
@@ -75,6 +70,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (gone) return;
       if (!saved?.token || !saved.user) { setPhase('signedOut'); return; }
       current.current = saved;
+      account.setSession(saved);
       setSession(saved);
       await openAccount(saved);
       if (!gone) setPhase(saved.user.name ? 'ready' : 'needsName');
@@ -129,6 +125,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const forget = async () => {
       await clearReminders().catch(() => {});
       await client?.wipe();
+      account.close();
       await googleForget();
       await keep(null);
       setClient(null); setAgain(false); setPhase('signedOut');
@@ -147,7 +144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const same = client && session?.user.id === user.id;
         await keep({ token, user });
         if (same) { setAgain(false); void client.signedIn(); return; }
-        if (client) { await clearReminders().catch(() => {}); await client.stop(); setClient(null); }
+        if (client) { await clearReminders().catch(() => {}); await client.stop(); account.close(); setClient(null); }
         const next = await openAccount({ token, user });
         const picked = kv.get('language') as Language | null;
         await next.sync(); // so an existing account opens with its tasks already there

@@ -60,5 +60,5 @@ export default {
   'read.more': '从照片或文字添加', 'read.camera': '拍照', 'read.library': '选择照片', 'read.paste': '粘贴文字', 'read.pasteHint': '一封邮件、一条消息、一份清单…', 'read.go': '找出要做的事', 'read.reading': '正在读…', 'read.failed': '我没能读出来。请再试一次。', 'read.private': '只读一次，不会保存。在你同意之前不会添加任何内容。', 'read.noPhoto': '现在无法读取照片。', 'read.sample': '示例：此预览无法识别照片。',
   'a.foundSay': ['我找到{n}件要做的事。'], 'a.foundAsk': ['还有{n}个问题。'], 'a.foundOnlyAsk': ['我不确定有没有读对。'], 'a.foundPlain': '我可以把它存成一个任务。', 'a.foundNone': '我没在里面找到要做的事。', 'a.foundAdded': ['已添加{n}个任务。'],
   'offer.addN': ['添加{n}个任务'], 'offer.isThis': '这里写的是“{title}”吗？', 'offer.itIs': '是', 'offer.skip': '跳过', 'offer.fromText': '每个任务下面是它的出处。',
-  'camera.denied': 'JustTell 没有使用相机的权限。你可以在手机设置里更改。', 'notify.morning': ['今天有{n}件事'], 'notify.morningAsk': '要我安排一下今天吗？', 'notify.morningChannel': '早间消息', 'notify.tell': '回复', 'notify.tellHint': '告诉 JustTell…', 'notify.tellSend': '发送', 'set.morning': '早间消息', 'set.morningHint': '在事情多的日子，赶在提醒之前。',
+  'camera.denied': 'JustTell 没有使用相机的权限。你可以在手机设置里更改。', 'notify.morning': ['今天有{n}件事'], 'notify.morningAsk': '要我安排一下今天吗？', 'notify.morningChannel': '早间消息', 'notify.replyChannel': '回复', 'notify.tell': '回复', 'notify.tellHint': '告诉 JustTell…', 'notify.tellSend': '发送', 'set.morning': '早间消息', 'set.morningHint': '在事情多的日子，赶在提醒之前。',
 };

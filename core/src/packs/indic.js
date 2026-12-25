@@ -6,7 +6,7 @@ export const hi = {
   units: { minute: 'मिनट|मिनटों', hour: 'घंटे|घंटा|घंटों|घण्टे', day: 'दिन|दिनों', week: 'हफ्ते|हफ़्ते|हफ्ता|सप्ताह', month: 'महीने|महीना', year: 'साल|वर्ष' },
   weekdays: ['रविवार|इतवार|संडे', 'सोमवार|मंडे', 'मंगलवार|मंगल', 'बुधवार|बुध', 'गुरुवार|गुरूवार|बृहस्पतिवार|वीरवार', 'शुक्रवार|फ्राइडे', 'शनिवार|सैटरडे'], weekdayLead: '(?:अगले |इस |आने वाले )?',
   months: ['जनवरी', 'फरवरी|फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर|सितम्बर', 'अक्टूबर|अक्तूबर', 'नवंबर|नवम्बर', 'दिसंबर|दिसम्बर'],
-  parts: { morning: 'सुबह|सवेरे', noon: 'दोपहर', evening: 'शाम', night: 'रात' }, partLead: 'आज|इस', and: 'और', beforeDate: 'अगले|इस', afterDate: 'को|तक|के लिए|से पहले|के दिन|में|पर|की(?= (?:सुबह|दोपहर|शाम|रात))',
+  parts: { morning: 'सुबह|सवेरे', noon: 'दोपहर', evening: 'शाम', night: 'रात' }, partLead: 'आज|इस', and: 'और', beforeDate: 'अगले|इस', afterDate: 'को|तक|के लिए|से पहले|के दिन|में|पर|की|का|के(?! बाद)',
   when: {
     inAmount: '{n} {unit} (?:में|बाद|के बाद|के अंदर)', halfHour: 'आधे घंटे (?:में|बाद)', dayAfter: 'परसों|परसो', tomorrow: 'कल', tonight: 'आज रात|आज शाम', today: 'आज',
     endOfMonth: 'महीने के (?:अंत|आखिर)(?: (?:में|तक))?', weekend: '(?:इस )?(?:वीकेंड|सप्ताहांत)', nextWeek: 'अगले (?:हफ्ते|हफ़्ते|सप्ताह)', nextMonth: 'अगले महीने', midnight: 'आधी रात',
@@ -67,7 +67,7 @@ export const roman = {
   units: { minute: 'minutes?|mint|min', hour: 'ghant[ea]|ghanton|hours?', day: 'din|dino|dinon|days?|roz', week: 'haft[ea]|hafton|weeks?', month: 'mahin[ea]|months?', year: 'saal|sal|years?' },
   weekdays: ['itwaar|itwar|ravivaar|ravivar|sunday', 'peer|pir|somwaar|somvaar|somvar|somwar|monday', 'mangal(?:waar|war|vaar|var)?|tuesday', 'budh(?:waar|war|vaar|var)?|wednesday', 'jumerat|jumairaat|guruvaar|guruvar|guruwar|thursday', 'jumma|juma|jumah|jumay|shukrvaar|shukravar|shukrawar|friday', 'hafta(?! (?:baad|pehle))|shanivaar|shanivar|shaniwar|saturday'], weekdayLead: '(?:agle |agli |is |iss )?',
   months: ['january|jan', 'february|feb', 'march|mar', 'april|apr', 'may', 'june|jun', 'july|jul', 'august|aug', 'september|sept?', 'october|oct', 'november|nov', 'december|dec'],
-  parts: { morning: 'subah|subha|savere|sawere', noon: 'dopahar|dopeher|dopehar|dupehar', evening: 'shaam|sham', night: 'raat|rat' }, partLead: 'aaj|aj|is', and: 'aur|or|and', beforeDate: 'agle|agli|is|on', afterDate: 'ko|tak|ke liye|ke liay|se pehle|ke din|mein|me|par|ki(?= (?:subah|subha|dopahar|dopeher|shaam|sham|raat|rat))',
+  parts: { morning: 'subah|subha|savere|sawere', noon: 'dopahar|dopeher|dopehar|dupehar', evening: 'shaam|sham', night: 'raat|rat' }, partLead: 'aaj|aj|is', and: 'aur|or|and', beforeDate: 'agle|agli|is|on', afterDate: 'ko|tak|ke liye|ke liay|se pehle|ke din|mein|me|par|ki|ka|ke(?! baad| bad)',
   when: {
     inAmount: '{n} {unit} (?:mein|me|main|baad|bad|ke baad|ke andar)', halfHour: 'aadh[ea] ghant[ea] (?:mein|me|baad)', dayAfter: 'parson|parso', tomorrow: 'kal|tomorrow', tonight: '(?:aaj|aj) (?:raat|rat|shaam|sham)', today: 'aaj|aj|today',
     endOfMonth: 'mahin[ea] ke (?:aakhir|akhir|end)(?: (?:mein|me|tak))?', weekend: '(?:is )?weekend', nextWeek: 'agle haft[ea]', nextMonth: 'agle mahin[ea]', midnight: 'aadhi raat',
