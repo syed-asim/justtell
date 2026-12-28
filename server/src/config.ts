@@ -34,6 +34,18 @@ export interface AiConfig {
   perDay: number;
   /** Whether the model can look at a picture (a photo of a note or a letter). */
   vision: boolean;
+  /**
+   * From how many words on a message goes to the model first although the rules can read it
+   * (1: every message). Not what is the app's own business ("undo", a yes or no), and not a
+   * question about the list. 0: never, the rules keep whatever they can read.
+   */
+  longFrom: number;
+  /**
+   * How hard the model thinks before it answers, for models that can be told (OpenAI's
+   * reasoning models): its thinking is paid for like its answer, and takes time. null: the
+   * model's own default.
+   */
+  effort: string | null;
 }
 
 export interface SpeechConfig {
@@ -46,6 +58,11 @@ export interface SpeechConfig {
   timeout: number;
   /** How many recordings a day one person may have turned into text. */
   perDay: number;
+  /**
+   * Whether the names on the person's list go along with a recording, as a hint: speech to
+   * text then hears "Siobhan", "metformin" or "Xero" as those words, not as some others.
+   */
+  hints: boolean;
 }
 
 /** Used for Claude when AI_MODEL is not set. */
@@ -65,7 +82,11 @@ function readAi(env: NodeJS.ProcessEnv, problems: string[]): AiConfig | null {
   // Claude and OpenAI's models can read a picture. A local model often can't, so it has to be said.
   const sees = (env.AI_VISION || '').trim().toLowerCase();
   if (sees && !['true', 'false'].includes(sees)) problems.push('AI_VISION must be true or false.');
-  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 20_000, 1_000), 120_000), perDay: Math.max(Number(env.AI_PER_DAY) || 300, 1), vision: sees ? sees === 'true' : provider !== 'local' };
+  const effort = (env.AI_EFFORT || '').trim().toLowerCase();
+  if (effort && !/^[a-z]{2,10}$/.test(effort)) problems.push('AI_EFFORT must be one word the model knows, such as none, low, medium or high.');
+  const long = (env.AI_LONG_WORDS || '').trim();
+  if (long && !/^\d{1,3}$/.test(long)) problems.push('AI_LONG_WORDS must be a number of words: 1 for every message, 12 for long ones only, 0 for never.');
+  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.AI_TIMEOUT_MS) || 20_000, 1_000), 120_000), perDay: Math.max(Number(env.AI_PER_DAY) || 300, 1), vision: sees ? sees === 'true' : provider !== 'local', longFrom: /^\d{1,3}$/.test(long) ? Number(long) : 0, effort: /^[a-z]{2,10}$/.test(effort) ? effort : null };
 }
 
 function readSpeech(env: NodeJS.ProcessEnv, problems: string[]): SpeechConfig | null {
@@ -80,7 +101,9 @@ function readSpeech(env: NodeJS.ProcessEnv, problems: string[]): SpeechConfig | 
   if (provider === 'openai' && !key) problems.push('SPEECH_API_KEY is required with SPEECH_PROVIDER=openai.');
   if (provider === 'local' && !baseUrl) problems.push('SPEECH_BASE_URL is required with SPEECH_PROVIDER=local, for example http://localhost:8000/v1');
   if (baseUrl && !/^https?:\/\/[^\s]+$/i.test(baseUrl)) problems.push('SPEECH_BASE_URL must start with http:// or https://');
-  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.SPEECH_TIMEOUT_MS) || 30_000, 1_000), 120_000), perDay: Math.max(Number(env.SPEECH_PER_DAY) || 100, 1) };
+  const hints = (env.SPEECH_HINTS || '').trim().toLowerCase();
+  if (hints && !['true', 'false'].includes(hints)) problems.push('SPEECH_HINTS must be true or false.');
+  return { provider, model, key, baseUrl, timeout: Math.min(Math.max(Number(env.SPEECH_TIMEOUT_MS) || 30_000, 1_000), 120_000), perDay: Math.max(Number(env.SPEECH_PER_DAY) || 100, 1), hints: hints !== 'false' };
 }
 
 const list = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);

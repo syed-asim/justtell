@@ -167,10 +167,19 @@ export default function TodayScreen() {
   );
 }
 
+/**
+ * A few words are said large. A longer answer is set smaller, and never takes more than a
+ * few lines: the panel is the top of the screen, and the day belongs under it. What was
+ * changed is shown as cards below, and the whole answer is in the conversation.
+ */
+const HEADLINE_LINES = 6;
+const headlineSize = (text: string) => { const n = [...text].length; return n <= 60 ? { font: 27, line: 34 } : n <= 120 ? { font: 21, line: 28 } : { font: 18, line: 25 }; };
+
 /** JustTell speaking: the blue panel at the top. */
 function Hero({ date, buttons, said, headline }: { date: string; buttons: ReactNode; said: string; headline: string }) {
   const { c, font, tall } = useTheme();
   const insets = useSafeAreaInsets();
+  const size = headlineSize(headline);
   return (
     <View style={{ width: '100%', maxWidth: 680, alignSelf: 'center', backgroundColor: c.hero, paddingTop: insets.top + 6, paddingBottom: 24, paddingHorizontal: 22, borderBottomStartRadius: 28, borderBottomEndRadius: 28, gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -178,7 +187,7 @@ function Hero({ date, buttons, said, headline }: { date: string; buttons: ReactN
         {buttons}
       </View>
       {said ? <T testID="you-said" style={{ fontSize: 15, color: c.onHeroSoft }} numberOfLines={3}>{said}</T> : null}
-      <T testID="headline" accessibilityRole="header" accessibilityLiveRegion="polite" style={[{ fontSize: 27, lineHeight: Math.round(34 * tall), letterSpacing: tall > 1 ? 0 : -0.5, color: c.onHero }, font(600)]}>{headline}</T>
+      <T testID="headline" accessibilityRole="header" accessibilityLiveRegion="polite" numberOfLines={HEADLINE_LINES} style={[{ fontSize: size.font, lineHeight: Math.round(size.line * tall), letterSpacing: tall > 1 || size.font < 27 ? 0 : -0.5, color: c.onHero }, font(600)]}>{headline}</T>
     </View>
   );
 }

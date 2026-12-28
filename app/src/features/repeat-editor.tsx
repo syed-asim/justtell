@@ -1,14 +1,14 @@
 /** When a task comes back: a few common choices, and everything else under Custom. */
 import { useState } from 'react';
 import { View } from 'react-native';
-import { formatNumber, isLastOfMonth, parseDateKey, span, toDateKey, unitName, weekdayName, type Repeat } from '@justtell/core';
+import { MAX_HOURS, capital, formatNumber, formatTime, isLastOfMonth, parseDateKey, span, toDateKey, unitName, weekdayName, type Repeat } from '@justtell/core';
 import { useApp } from '../state/app';
 import { firstWeekday } from '../state/device';
-import { Calendar, shortDay } from '../ui/dates';
+import { Calendar, TimePicker, shortDay } from '../ui/dates';
 import { IconButton, Pills, Segments, Switch, T, Tap } from '../ui/kit';
 import { useTheme } from '../ui/theme';
 
-export type Rule = Pick<Repeat, 'freq' | 'every' | 'from'> & { days?: number[]; monthBy?: Repeat['monthBy']; until?: string | null; limit?: number | null };
+export type Rule = Pick<Repeat, 'freq' | 'every' | 'from'> & { days?: number[]; monthBy?: Repeat['monthBy']; until?: string | null; limit?: number | null; first?: string | null; last?: string | null };
 const WORKDAYS = [1, 2, 3, 4, 5];
 const plain = (r: Rule) => (r.every || 1) === 1 && r.from !== 'completion' && !r.until && !r.limit;
 type Preset = 'none' | 'day' | 'workdays' | 'custom';
@@ -28,7 +28,8 @@ export function RepeatEditor({ value, date, onChange }: { value: Rule | null; da
     else onChange(value || { freq: 'week', every: 1, from: 'schedule', days: [anchor.getDay()] });
   };
   const set = (changes: Partial<Rule>) => onChange({ ...value!, ...changes });
-  const setFreq = (freq: Repeat['freq']) => onChange({ freq, every: value!.every, from: value!.from, until: value!.until, limit: value!.limit, ...(freq === 'week' ? { days: [anchor.getDay()] } : freq === 'month' ? { monthBy: 'date' } : {}) });
+  // Hours stay inside a day: at most every 23. The task's own time is the first one.
+  const setFreq = (freq: Repeat['freq']) => onChange({ freq, every: freq === 'hour' ? Math.min(value!.every, MAX_HOURS) : value!.every, from: value!.from, until: value!.until, limit: value!.limit, ...(freq === 'week' ? { days: [anchor.getDay()] } : freq === 'month' ? { monthBy: 'date' } : {}) });
   const ends = value?.limit ? 'times' : value?.until ? 'date' : 'never';
   const setEnds = (v: 'never' | 'date' | 'times') => set({ until: v === 'date' ? toDateKey(new Date(anchor.getFullYear(), anchor.getMonth() + 1, anchor.getDate())) : null, limit: v === 'times' ? 10 : null });
   const week = firstWeekday();
@@ -38,8 +39,8 @@ export function RepeatEditor({ value, date, onChange }: { value: Rule | null; da
       <Pills label={t('repeat.title')} prefix="repeat" value={preset} onChange={choose} options={(['none', 'day', 'workdays', 'custom'] as const).map((p) => ({ value: p, label: t(`repeat.${p}`) }))} />
       {preset === 'custom' && value ? (
         <View style={{ gap: 16 }}>
-          <Stepper label={t('repeat.every')} value={value.every} max={99} text={span(value.every, value.freq, language)} onChange={(every) => set({ every })} />
-          <Segments label={t('repeat.every')} value={value.freq} onChange={setFreq} options={(['day', 'week', 'month', 'year'] as const).map((f) => ({ value: f, label: unitName(f, language) }))} />
+          <Stepper label={t('repeat.every')} value={value.every} max={value.freq === 'hour' ? MAX_HOURS : 99} text={span(value.every, value.freq, language)} onChange={(every) => set({ every })} />
+          <Segments label={t('repeat.every')} value={value.freq} onChange={setFreq} options={(['hour', 'day', 'week', 'month', 'year'] as const).map((f) => ({ value: f, label: unitName(f, language) }))} />
           {value.freq === 'week' && value.from !== 'completion' ? (
             <View style={{ gap: 8 }}>
               <T kind="label" color="text2">{t('repeat.days')}</T>
@@ -58,6 +59,16 @@ export function RepeatEditor({ value, date, onChange }: { value: Rule | null; da
           ) : null}
           {value.freq === 'month' && value.from !== 'completion' ? (
             <Segments label={t('repeat.month')} value={value.monthBy === 'date' || !value.monthBy ? 'date' : 'weekday'} onChange={(v) => set({ monthBy: v === 'date' ? 'date' : isLastOfMonth(anchor) ? 'lastWeekday' : 'weekday' })} options={[{ value: 'date', label: t('repeat.sameDate') }, { value: 'weekday', label: t('repeat.sameWeekday') }]} />
+          ) : null}
+          {value.freq === 'hour' ? (
+            // Every few hours, but not into the night: the time after which there is none that day.
+            <View style={{ gap: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <T style={{ flex: 1, fontSize: 15 }}>{capital(t('repeat.lastAt', { time: value.last ? formatTime(value.last) : '' }).trim(), language)}</T>
+                <Switch label={capital(t('repeat.lastAt', { time: '' }).trim(), language)} value={Boolean(value.last)} onChange={(on) => set({ last: on ? '18:00' : null })} />
+              </View>
+              {value.last ? <TimePicker value={value.last} onChange={(last) => set({ last })} /> : null}
+            </View>
           ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <T style={{ flex: 1, fontSize: 15 }}>{t('repeat.fromDone')}</T>

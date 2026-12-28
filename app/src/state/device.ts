@@ -5,6 +5,9 @@ import { pickLanguage } from '@justtell/core';
 
 export const deviceLanguage = () => pickLanguage(getLocales().map((l) => l.languageTag));
 
+/** The languages the phone is set up for, its owner's first: a hint for speech to text about which languages they speak. */
+export const deviceLanguages = (): string[] => [...new Set(getLocales().map((l) => (l.languageCode || l.languageTag.split('-')[0] || '').toLowerCase()).filter((c) => /^[a-z]{2,3}$/.test(c)))].slice(0, 6);
+
 /** The locale for dates and times in a language: the phone's own region and clock if they fit. */
 export function localeFor(language: string): string {
   const own = getLocales().map((l) => l.languageTag).find((tag) => tag.split('-')[0] === language) || language;

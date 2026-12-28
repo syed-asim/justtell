@@ -4,17 +4,15 @@
   },
   "build": {
     "base": {
-      "env": {
-        "EXPO_PUBLIC_API_URL": "",
-        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "",
-        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "",
-        "APP_ID": ""
-      }
+      "env": {}
     },
     "development": {
       "extends": "base",
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "android": {
+        "gradleCommand": ":app:assembleDebug -PreactNativeArchitectures=armeabi-v7a,arm64-v8a"
+      }
     },
     "preview": {
       "extends": "base",

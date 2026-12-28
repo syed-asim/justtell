@@ -1,7 +1,7 @@
 /** What the assistant suggests waits for a yes: a plan for the day, clearing a sick day, messages written for the person to send. */
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DRAFT, checkActions, cleanDraft, cleanSay, createClient, createReplica, dayIntent, generateId, hasFixedTime, offerActions, openOffer, planDue, planScope, runMessage, sickActions, translate, LANGUAGES } from '../src/index.js';
+import { MAX_DRAFT, checkActions, cleanDraft, cleanSay, createClient, createReplica, dayIntent, generateId, hasFixedTime, offerActions, openOffer, planDue, planScope, runMessage, sickActions, translate, LANGUAGES, MAX_OFFER } from '../src/index.js';
 import { createFakeServer, memoryStorage } from './fake-server.js';
 
 mock.timers.enable({ apis: ['Date'], now: new Date(2026, 2, 12, 8, 0) }); // Thursday 12 March 2026, 8 am
@@ -305,7 +305,7 @@ test('what a proposal may hold is checked again whoever made it', () => {
   assert.deepEqual(offerActions('plan', [{ do: 'move', id: bread, time: '10:00', date: TOMORROW }], tasks), [], 'a plan stays in today');
   assert.deepEqual(offerActions('plan', [{ do: 'move', id: 'unknown', time: '10:00' }, { do: 'move', id: bread, time: '10:00' }], tasks), [], 'one unknown task spoils the list');
   assert.deepEqual(offerActions('sick', [{ do: 'move', id: bread, date: TODAY }], tasks), []);
-  assert.deepEqual(offerActions('plan', Array.from({ length: 30 }, () => ({ do: 'move', id: bread, time: '10:00' })), tasks), [], 'too long');
+  assert.deepEqual(offerActions('plan', Array.from({ length: MAX_OFFER + 1 }, () => ({ do: 'move', id: bread, time: '10:00' })), tasks), [], 'too long');
   assert.deepEqual(offerActions('sick', null, tasks), []);
   assert.equal(offerActions('changes', [{ do: 'none', why: 'talk' }, { do: 'done', id: bread }], tasks).length, 1);
 });

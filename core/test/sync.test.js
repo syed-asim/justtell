@@ -172,7 +172,7 @@ test('changes that are not valid are refused', () => {
   const good = { id: 'a', kind: 'task', rid: 'r', at: 5, set: { title: 'Hi' } };
   assert.deepEqual(checkOp(good).set, { title: 'Hi' });
   for (const bad of [null, {}, { ...good, kind: 'user' }, { ...good, kind: '__proto__' }, { ...good, rid: '../x' }, { ...good, at: 'now' }, { ...good, set: {} }, { ...good, set: { title: '' } }, { ...good, set: { title: 'x'.repeat(201) } }, { ...good, set: { rev: 5 } }, { ...good, set: { constructor: 1 } },
-    { ...good, set: { due: { dueDate: '2026-02-30' } } }, { ...good, set: { due: { dueDate: '2026-02-01', repeat: { freq: 'hour' } } } }, { ...good, set: { reminder: { reminderEnabled: 'yes' } } }, { ...good, set: { alert: { alarmSound: true, alertRepeat: 7 } } }, { ...good, kind: 'settings', set: { snoozeMinutes: 5 } }, { ...good, kind: 'message', set: { body: { role: 'system', text: 'x' } } }]) assert.throws(() => checkOp(bad), JSON.stringify(bad));
+    { ...good, set: { due: { dueDate: '2026-02-30' } } }, { ...good, set: { due: { dueDate: '2026-02-01', repeat: { freq: 'minute' } } } }, { ...good, set: { due: { dueDate: '2026-02-01', repeat: { freq: 'hour', every: 24 } } } }, { ...good, set: { reminder: { reminderEnabled: 'yes' } } }, { ...good, set: { alert: { alarmSound: true, alertRepeat: 7 } } }, { ...good, kind: 'settings', set: { snoozeMinutes: 5 } }, { ...good, kind: 'message', set: { body: { role: 'system', text: 'x' } } }]) assert.throws(() => checkOp(bad), JSON.stringify(bad));
 });
 
 test('names of the built-in stages follow the language until they are changed', () => {

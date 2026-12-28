@@ -3,7 +3,7 @@
  * "chat completions" protocol (Ollama, LM Studio, llama.cpp, vLLM and others do).
  */
 import type { AiConfig } from '../config.ts';
-import { firstObject, jsonOnlyFor, systemFor, userContent, type Question } from './prompt.ts';
+import { firstObject, jsonOnlyFor, schemaFor, systemFor, userContent, type Question } from './prompt.ts';
 import { AiFailure } from './failure.ts';
 import type { Provider } from './index.ts';
 
@@ -14,8 +14,17 @@ export const waitFor = (config: AiConfig, question: Question) => (question.mode 
 
 export function createOpenAi(config: AiConfig, fetcher: typeof fetch = fetch): Provider {
   const url = `${(config.baseUrl || OPENAI_URL).replace(/\/+$/, '')}/chat/completions`;
-  // Some local servers don't know "response_format"; after one refusal it is left out.
-  let jsonMode = true;
+  // How the answer is held to its shape. OpenAI's own API takes the shape itself and keeps the
+  // model to it; other servers are asked for "some JSON"; some know neither. After a refusal
+  // the next weaker one is used from then on.
+  let format: 'schema' | 'json' | 'none' = config.provider === 'openai' && !config.baseUrl ? 'schema' : 'json';
+  // Only OpenAI's own API is sure to know these two. An answer to a message is short: a cap on what the model
+  // may write (its thinking counts) keeps one odd message from costing a hundred times the usual.
+  const own = config.provider === 'openai' && !config.baseUrl;
+  const limits = (question: Question) => (own ? { max_completion_tokens: question.mode === 'read' ? 6000 : 4000, ...(config.effort ? { reasoning_effort: config.effort } : {}) } : {});
+  const shape = (question: Question) => (format === 'schema'
+    ? { response_format: { type: 'json_schema', json_schema: { name: question.mode === 'read' ? 'found' : 'answer', strict: true, schema: schemaFor(question.mode) } } }
+    : format === 'json' ? { response_format: { type: 'json_object' } } : {});
 
   async function post(question: Question) {
     const said = userContent(question);
@@ -26,7 +35,8 @@ export function createOpenAi(config: AiConfig, fetcher: typeof fetch = fetch): P
         // A photo to read goes along as a picture, the way every server with this protocol takes one.
         { role: 'user', content: question.image ? [{ type: 'text', text: said }, { type: 'image_url', image_url: { url: `data:${question.image.type};base64,${question.image.data}` } }] : said },
       ],
-      ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      ...shape(question),
+      ...limits(question),
     };
     try {
       return await fetcher(url, {
@@ -42,7 +52,7 @@ export function createOpenAi(config: AiConfig, fetcher: typeof fetch = fetch): P
 
   return async function ask(question: Question) {
     let response = await post(question);
-    if (response.status === 400 && jsonMode) { jsonMode = false; response = await post(question); }
+    while (response.status === 400 && format !== 'none') { format = format === 'schema' ? 'json' : 'none'; response = await post(question); }
     if (response.status === 401 || response.status === 403) throw new AiFailure('key');
     if (response.status === 404) throw new AiFailure('model');
     if (response.status === 429) throw new AiFailure('busy');

@@ -33,6 +33,23 @@ test('a repeating task keeps reminding even if it is never ticked off', () => {
   assert.equal(when(late[0]!), '2026-03-25 21:00');
 });
 
+test('a task that comes back every few hours reminds at each of its times, today and the day after', (t) => {
+  // An hourly task starts at its next time that is still to come, so the clock matters here.
+  t.mock.timers.enable({ apis: ['Date'], now: now.getTime() });
+  const p = plan([{ title: 'Feed the baby', dueTime: '12:00', repeat: { freq: 'hour', every: 4 } }]);
+  assert.deepEqual(p.slice(0, 5).map(when), ['2026-03-11 12:00', '2026-03-11 16:00', '2026-03-11 20:00', '2026-03-12 12:00', '2026-03-12 16:00']);
+  assert.match(p[1]!.body, /4:00/);
+  // A last time of the day, and an end: nothing after either.
+  const worked = plan([{ title: 'Checks', dueDate: day(1), dueTime: '10:00', repeat: { freq: 'hour', every: 2, last: '18:00', until: day(1) } }]);
+  assert.deepEqual(worked.map(when), ['10:00', '12:00', '14:00', '16:00', '18:00'].map((time) => `${day(1)} ${time}`));
+  // Reminded a quarter of an hour early, every time.
+  const early = plan([{ title: 'Pills', dueDate: day(1), dueTime: '08:00', reminderOffset: 15, repeat: { freq: 'hour', every: 6 } }]);
+  assert.deepEqual(early.slice(0, 4).map(when), [`${day(1)} 07:45`, `${day(1)} 13:45`, `${day(1)} 19:45`, `${day(2)} 07:45`]);
+  // Not ticked off all day: the times still to come are announced all the same.
+  const late = plan([{ title: 'Water', dueTime: '11:00', repeat: { freq: 'hour', every: 2 } }], { at: new Date(2026, 2, 11, 16, 30) });
+  assert.deepEqual(late.slice(0, 2).map(when), ['2026-03-11 17:00', '2026-03-11 19:00']);
+});
+
 test('a repeat with an end stops, and one counted from finishing waits', () => {
   assert.equal(plan([{ title: 'X', dueDate: day(1), dueTime: '08:00', repeat: { freq: 'day', limit: 3 } }]).length, 3);
   assert.equal(plan([{ title: 'X', dueDate: day(1), dueTime: '08:00', repeat: { freq: 'day', until: day(2) } }]).length, 2);

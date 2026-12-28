@@ -6,18 +6,18 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
-import { createApi, generateId, toDateKey, addDays, type Api, type Context } from '@justtell/core';
+import { createApi, generateId, toDateKey, addDays, type Api, type Context, userMessage } from '@justtell/core';
 import { createApp } from '../src/app.ts';
-import { AiFailure, createInterpreter, type Answer, type Interpreter } from '../src/ai/index.ts';
-import { READ_JSON_ONLY, SYSTEM, SYSTEM_READ, readFound } from '../src/ai/prompt.ts';
+import { AiFailure, createInterpreter, refFor, type Answer, type Interpreter } from '../src/ai/index.ts';
+import { READ_JSON_ONLY, SYSTEM, SYSTEM_READ, daysFrom, readFound } from '../src/ai/prompt.ts';
 import { foundOffer } from '../src/assistant.ts';
 import { DEFAULT_CLAUDE_MODEL, readConfig, type AiConfig, type Config, type SpeechConfig } from '../src/config.ts';
 import { connectEmbedded, migrate, type Db } from '../src/db.ts';
 import { MAX_AUDIO, audioKind, createTranscriber, type Transcriber } from '../src/speech.ts';
 
 const SECRET_KEY = 'test-key-THIS-MUST-NEVER-LEAVE-THE-SERVER';
-const ai = (more: Partial<AiConfig> = {}): AiConfig => ({ provider: 'openai', model: 'some-model', key: SECRET_KEY, baseUrl: null, timeout: 2000, perDay: 300, vision: true, ...more });
-const speech = (more: Partial<SpeechConfig> = {}): SpeechConfig => ({ provider: 'openai', model: 'speech-model', key: SECRET_KEY, baseUrl: null, timeout: 2000, perDay: 100, ...more });
+const ai = (more: Partial<AiConfig> = {}): AiConfig => ({ provider: 'openai', model: 'some-model', key: SECRET_KEY, baseUrl: null, timeout: 2000, perDay: 300, vision: true, longFrom: 0, effort: null, ...more });
+const speech = (more: Partial<SpeechConfig> = {}): SpeechConfig => ({ provider: 'openai', model: 'speech-model', key: SECRET_KEY, baseUrl: null, timeout: 2000, perDay: 100, hints: true, ...more });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 const reason = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catch (e) { return e instanceof AiFailure ? e.reason : `other: ${e}`; } };
 const TODAY = toDateKey(new Date()); const TOMORROW = toDateKey(addDays(new Date(), 1)); const YESTERDAY = toDateKey(addDays(new Date(), -1));
@@ -27,11 +27,14 @@ const TODAY = toDateKey(new Date()); const TOMORROW = toDateKey(addDays(new Date
 test('settings: no speech unless asked for, and each kind says what it needs', () => {
   assert.equal(readConfig({}).speech, null);
   assert.equal(readConfig({ SPEECH_PROVIDER: 'none' }).speech, null);
-  assert.deepEqual(readConfig({ SPEECH_PROVIDER: 'OpenAI', SPEECH_MODEL: 'm', SPEECH_API_KEY: 'k' }).speech, { provider: 'openai', model: 'm', key: 'k', baseUrl: null, timeout: 30_000, perDay: 100 });
+  assert.deepEqual(readConfig({ SPEECH_PROVIDER: 'OpenAI', SPEECH_MODEL: 'm', SPEECH_API_KEY: 'k' }).speech, { provider: 'openai', model: 'm', key: 'k', baseUrl: null, timeout: 30_000, perDay: 100, hints: true });
+  // The names on a person's list go along as a hint unless the server says not to.
+  assert.equal(readConfig({ SPEECH_PROVIDER: 'openai', SPEECH_MODEL: 'm', SPEECH_API_KEY: 'k', SPEECH_HINTS: 'false' }).speech!.hints, false);
+  assert.throws(() => readConfig({ SPEECH_PROVIDER: 'openai', SPEECH_MODEL: 'm', SPEECH_API_KEY: 'k', SPEECH_HINTS: 'some' }), /SPEECH_HINTS must be/);
   // With OpenAI for both, the one key is enough. Another provider's key is never borrowed.
   assert.equal(readConfig({ AI_PROVIDER: 'openai', AI_MODEL: 'x', AI_API_KEY: 'shared', SPEECH_PROVIDER: 'openai', SPEECH_MODEL: 'm' }).speech!.key, 'shared');
   assert.throws(() => readConfig({ AI_PROVIDER: 'anthropic', AI_API_KEY: 'claude-key', SPEECH_PROVIDER: 'openai', SPEECH_MODEL: 'm' }), /SPEECH_API_KEY is required/);
-  assert.deepEqual(readConfig({ SPEECH_PROVIDER: 'local', SPEECH_MODEL: 'whisper', SPEECH_BASE_URL: 'http://localhost:8000/v1', SPEECH_TIMEOUT_MS: '5000', SPEECH_PER_DAY: '20' }).speech, { provider: 'local', model: 'whisper', key: null, baseUrl: 'http://localhost:8000/v1', timeout: 5000, perDay: 20 });
+  assert.deepEqual(readConfig({ SPEECH_PROVIDER: 'local', SPEECH_MODEL: 'whisper', SPEECH_BASE_URL: 'http://localhost:8000/v1', SPEECH_TIMEOUT_MS: '5000', SPEECH_PER_DAY: '20' }).speech, { provider: 'local', model: 'whisper', key: null, baseUrl: 'http://localhost:8000/v1', timeout: 5000, perDay: 20, hints: true });
   assert.throws(() => readConfig({ SPEECH_PROVIDER: 'openai', SPEECH_API_KEY: 'k' }), /SPEECH_MODEL is required/);
   assert.throws(() => readConfig({ SPEECH_PROVIDER: 'local', SPEECH_MODEL: 'm' }), /SPEECH_BASE_URL is required/);
   assert.throws(() => readConfig({ SPEECH_PROVIDER: 'siri' }), /SPEECH_PROVIDER must be/);
@@ -58,6 +61,7 @@ test('a recording goes to the speech service as a file, with the key in the head
   assert.equal(call!.form.get('model'), 'speech-model');
   assert.equal(call!.form.get('language'), 'ur');
   assert.equal(call!.form.get('response_format'), 'json');
+  assert.equal(call!.form.get('prompt'), null, 'no hint, no prompt');
   const file = call!.form.get('file') as File;
   assert.equal(file.name, 'speech.webm'); assert.equal(file.type, 'audio/webm');
   assert.deepEqual(new Uint8Array(await file.arrayBuffer()), audio);
@@ -74,6 +78,23 @@ test('a recording goes to the speech service as a file, with the key in the head
   respond = () => json({}, 429); assert.equal(await reason(t.transcribe({ audio, type: 'audio/webm', language: null })), 'busy');
   respond = () => json({}, 500); assert.equal(await reason(t.transcribe({ audio, type: 'audio/webm', language: null })), 'http 500');
   respond = () => new Response('<html>'); assert.equal(await reason(t.transcribe({ audio, type: 'audio/webm', language: null })), 'answer');
+
+  // A hint goes along as "prompt", cut from the front when it is long: the end is what weighs most.
+  respond = () => json({ text: 'ok' });
+  await t.transcribe({ audio, type: 'audio/webm', language: null, hint: 'Call Siobhan, Order metformin.' });
+  assert.equal(seen.at(-1)!.form.get('prompt'), 'Call Siobhan, Order metformin.');
+  await t.transcribe({ audio, type: 'audio/webm', language: null, hint: `${'x'.repeat(700)}, Most likely.` });
+  const long = seen.at(-1)!.form.get('prompt') as string;
+  assert.equal(long.length, 600); assert.ok(long.endsWith('Most likely.'));
+  // A server that switched hints off sends none.
+  await createTranscriber(speech({ hints: false }), fetcher)!.transcribe({ audio, type: 'audio/webm', language: null, hint: 'Call Siobhan.' });
+  assert.equal(seen.at(-1)!.form.get('prompt'), null);
+  // OpenAI's API takes one language as a hint, and nothing about the person's other languages.
+  await t.transcribe({ audio, type: 'audio/webm', language: 'ur', languages: ['ur', 'en'] });
+  assert.deepEqual([seen.at(-1)!.form.get('language'), seen.at(-1)!.form.get('languages')], ['ur', null]);
+  // A speech server of one's own chooses among the person's languages, with none forced on it.
+  await createTranscriber(speech({ provider: 'local', key: null, baseUrl: 'http://localhost:8000/v1' }), fetcher)!.transcribe({ audio, type: 'audio/webm', language: 'ur', languages: ['ur', 'en'] });
+  assert.deepEqual([seen.at(-1)!.form.get('language'), seen.at(-1)!.form.get('languages')], [null, 'ur,en']);
   const down = createTranscriber(speech(), async () => { throw new TypeError('fetch failed'); })!;
   assert.equal(await reason(down.transcribe({ audio, type: 'audio/webm', language: null })), 'unreachable');
   const slow = createTranscriber(speech({ timeout: 1000 }), (_u, init) => new Promise((_, reject) => { init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)); }))!;
@@ -147,7 +168,7 @@ test('OpenAI and local models: a text is read as text, a photo goes along as a p
   assert.equal((await i.read({ ...moment, text: LETTER }))!.length, 3);
   const [first] = seen;
   assert.equal(first!.body.messages[0].content, `${SYSTEM_READ}\n\n${READ_JSON_ONLY}`);
-  assert.deepEqual(JSON.parse(first!.body.messages[1].content), { ...{ today: moment.today, weekday: moment.weekday, time: moment.time, language: 'en' }, text: LETTER });
+  assert.deepEqual(JSON.parse(first!.body.messages[1].content), { ...{ today: moment.today, weekday: moment.weekday, time: moment.time, days: daysFrom(moment.today), language: 'en' }, text: LETTER });
   assert.ok(!JSON.stringify(first!.body).includes('"tasks":['), 'the person’s own tasks are not part of the question');
 
   await i.read({ ...moment, image: { data: PHOTO, type: 'image/jpeg' } });
@@ -180,12 +201,12 @@ test('Claude: reading has its own instructions and its own answer shape; a photo
   assert.equal(JSON.parse(parts[1].text).text, null);
 
   // A message is still asked the old way, now with the task a reminder was about.
-  respond = () => message(JSON.stringify({ actions: [{ do: 'done', task: 't1', title: null, date: null, time: null, repeat: null, why: null, text: null }], say: null }));
+  respond = () => message(JSON.stringify({ actions: [{ do: 'done', task: refFor(0), title: null, date: null, time: null, repeat: null, why: null, text: null }], say: null }));
   const task = { id: 'real-task-id-123', title: 'Call mum', date: null, time: null, repeats: false, done: false };
   assert.deepEqual((await i.interpret({ ...moment, text: 'sorted', tasks: [task], about: 'real-task-id-123' }))!.actions, [{ do: 'done', id: 'real-task-id-123' }]);
   assert.equal(seen[2]!.body.system[0].text, SYSTEM);
   assert.deepEqual(seen[2]!.body.output_config.format.schema.required, ['actions', 'say']);
-  assert.equal(JSON.parse(seen[2]!.body.messages[0].content).about, 't1');
+  assert.equal(JSON.parse(seen[2]!.body.messages[0].content).about, refFor(0));
   assert.ok(!JSON.stringify(seen[2]!.body).includes('real-task-id-123'));
   await i.interpret({ ...moment, text: 'sorted', tasks: [task], about: 'a-task-that-is-not-there' });
   assert.equal(JSON.parse(seen[3]!.body.messages[0].content).about, null);
@@ -254,12 +275,31 @@ test('a recording becomes text, and the text is all that is kept anywhere', asyn
   assert.equal(Buffer.from(heard[0]!.audio).toString(), 'pretend this is a recording');
   await p.me.voice({ audio: SOUND, type: 'audio/mp4', language: 'ur' });
   assert.equal(heard[1]!.language, 'ur');
+  assert.equal(heard[0]!.hint, null, 'nothing on the list yet: no hint');
   // The phone then sends the words like any typed message.
   await p.say('call the bank tomorrow at ten');
   assert.deepEqual((await p.tasks()).map((t) => [t.title, t.dueDate, t.dueTime]), [['Call the bank', TOMORROW, '10:00']]);
   // Nothing of the recording is in the database.
   const rows = await db.query<{ data: unknown }>('SELECT data FROM records');
   assert.ok(!JSON.stringify(rows).includes(SOUND));
+
+  // From now on the names on the list go along, soonest last, each once, without a separator inside one.
+  const q = await person();
+  await q.say('call the bank tomorrow at ten'); await q.say('order the metformin refill next week'); await q.say('swap shifts with Tjaša, Aoife and Ken tomorrow');
+  await q.me.voice({ audio: SOUND, type: 'audio/webm', language: 'en' });
+  const names = (heard.at(-1)!.hint as string).replace(/\.$/, '').split(', ');
+  assert.deepEqual(new Set(names), new Set(['Order the metformin refill', 'Swap shifts with Tjaša Aoife and Ken', 'Call the bank']));
+  assert.equal(names[0], 'Order the metformin refill', 'what is furthest off comes first, what is soonest last');
+
+  // The person's languages go along, most likely first: their choice for tasks, the app's, the ones they
+  // wrote in, their phone's; English last. Anything that is not a language code from the phone is dropped.
+  const r = await person();
+  // What the person said reaches the server the way the phone sends it: as a message of theirs, with the request.
+  const urdu = 'کل صبح دس بجے ڈاکٹر کو فون کرنا ہے'; const said = generateId();
+  await r.me.message({ id: said, text: urdu, timeZone: 'UTC', locale: null, language: 'en', context: null, since: 0, ops: [{ id: generateId(), kind: 'message', rid: said, at: Date.now(), set: { body: userMessage(urdu, 'en', new Date().toISOString()) } }] } as any);
+  await r.me.sync({ since: 0, ops: [{ id: generateId(), kind: 'settings', rid: 'main', at: Date.now() + 5000, set: { taskLanguage: 'ar' } }] } as any);
+  await r.me.voice({ audio: SOUND, type: 'audio/webm', language: 'en', languages: ['fr', 'de', '<script>', 'english'] } as any);
+  assert.deepEqual(heard.at(-1)!.languages, ['ar', 'en', 'ur', 'fr', 'de']);
 
   hear = () => 'x'.repeat(5000);
   assert.equal((await p.me.voice({ audio: SOUND, type: 'audio/webm', language: 'en' })).text.length, 1000, 'never longer than a message may be');

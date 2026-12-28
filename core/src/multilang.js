@@ -338,7 +338,7 @@ export function createMultilang(T, code, { getSettings, replyLang = code }) {
       case 'complete': {
         if (task.status === 'completed') return reply(t('alreadyDone', { title }));
         const done = completeTask(task.id);
-        const next = done.nextDueDate ? t('next', { when: formatDueLabel({ ...task, dueDate: done.nextDueDate }) }) : '';
+        const next = done.nextDueDate ? t('next', { when: formatDueLabel({ ...task, dueDate: done.nextDueDate, ...(done.nextDueTime ? { dueTime: done.nextDueTime } : {}) }) }) : '';
         return reply(joined([t('completed', { title }), next]), { actionLog: [log('COMPLETED', done)] });
       }
       case 'reopen': {

@@ -40,8 +40,9 @@ export function createApi({ baseUrl, getToken = () => null, fetch = globalThis.f
     deleteAccount: () => request('DELETE', '/v1/me'),
     exportData: () => request('GET', '/v1/export'),
     sync: (body) => request('POST', '/v1/sync', body, { ms: 20_000 }),
-    message: (body) => request('POST', '/v1/messages', body),
-    // A model may take a while to answer.
+    // A model may take a while to answer: a long message that was spoken can take it ten seconds and more.
+    // The server gives up on it after AI_TIMEOUT_MS (20 seconds unless set) and answers by its rules, so this is longer.
+    message: (body) => request('POST', '/v1/messages', body, { ms: 30_000 }),
     plan: (body) => request('POST', '/v1/plan', body, { ms: 30_000 }),
     // A recording or a picture takes longer to send, and to work out.
     voice: (body) => request('POST', '/v1/voice', body, { ms: 45_000 }),

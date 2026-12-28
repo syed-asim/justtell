@@ -439,8 +439,9 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
    * Gives a repeating task its anchor: the rule starts on the due date, and a task
    * with no date gets the first matching day from today.
    */
-  function anchorRepeat(task, keepCount = 0) {
+  function anchorRepeat(task, keepCount = 0, { fresh = false, retime = false } = {}) {
     if (!task.repeat) return;
+    if (task.repeat.freq === 'hour') { anchorHourly(task, keepCount, { fresh, retime }); return; }
     if (!task.dueDate) {
       const today = todayKey();
       const probe = recurrence.normalizeRepeat({ ...task.repeat, start: today, until: null }).value;
@@ -450,6 +451,32 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
       task.dueDate = first;
     }
     const r = recurrence.normalizeRepeat({ ...task.repeat, start: task.dueDate, count: keepCount });
+    if (!r.ok) throw new TaskError(r.error);
+    task.repeat = r.value;
+  }
+
+  /**
+   * An hourly rule needs a time to count from. Without one it counts from the usual
+   * reminder time (9 in the morning, unless the person changed it): counting from "now"
+   * would make an evening the start of every day after. `fresh`: the task is new, so a time
+   * that has passed already is not where it starts: it starts at its next time that is
+   * still to come ("from 10, every 2 hours", said at ten past three, starts at 4).
+   * `retime`: the time was set anew, and is the day's first one from here on.
+   */
+  function anchorHourly(task, keepCount, { fresh, retime }) {
+    const now = new Date(); const today = todayKey(now);
+    const usual = normalizeTime(getSettings().defaultReminderTime) ?? '09:00';
+    const untimed = !task.dueTime;
+    if (untimed) task.dueTime = usual;
+    const given = recurrence.normalizeRepeat(task.repeat).value;
+    const first = !retime && given.first ? given.first : task.dueTime;
+    const rule = { ...given, first };
+    const passed = (date) => combineDateTime(date, task.dueTime) <= now;
+    if (!task.dueDate || ((fresh || untimed) && task.dueDate <= today && passed(task.dueDate))) {
+      const slot = !task.dueDate && !passed(today) ? { date: today, time: task.dueTime } : recurrence.slotAfter(rule, today, task.dueTime, today, toTimeKey(now));
+      task.dueDate = slot.date; task.dueTime = slot.time;
+    }
+    const r = recurrence.normalizeRepeat({ ...rule, start: task.dueDate, count: keepCount });
     if (!r.ok) throw new TaskError(r.error);
     task.repeat = r.value;
   }
@@ -489,7 +516,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
     while (tasks.some((t) => t.id === task.id)) task.id = newId();
     if (task.repeat) {
       const hadDate = Boolean(task.dueDate);
-      anchorRepeat(task);
+      anchorRepeat(task, 0, { fresh: true });
       if (!hadDate && value.reminderEnabled === undefined) task.reminderEnabled = true;
     }
     if (task.alarmSound && value.reminderEnabled === undefined) task.reminderEnabled = Boolean(task.dueDate || task.reminderAt);
@@ -522,7 +549,13 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
     if (value.stage && value.stage !== before.stage) applyStage(next, value.stage, next.updatedAt);
     if (next.reminderOffset === undefined) next.reminderOffset = null;
     // A new rule or a moved date re-anchors the rule (keeping how many times it was done).
-    if (next.repeat && ('repeat' in value || 'dueDate' in value)) anchorRepeat(next, before.repeat?.count || 0);
+    // Moved past the day its repeat ends: the end moves along by as many days, so the series keeps its length.
+    if (next.repeat?.until && 'dueDate' in value && !('repeat' in value) && before.dueDate && next.dueDate && next.dueDate > next.repeat.until) {
+      next.repeat = { ...next.repeat, until: toDateKey(addDays(parseDateKey(next.repeat.until), dayDiff(next.dueDate, parseDateKey(before.dueDate)))) };
+    }
+    const hourly = next.repeat?.freq === 'hour';
+    // An hourly rule counts from the task's time: a new time, or a rule that was not hourly before, starts it there.
+    if (next.repeat && ('repeat' in value || 'dueDate' in value || (hourly && 'dueTime' in value))) anchorRepeat(next, before.repeat?.count || 0, { fresh: hourly && before.repeat?.freq !== 'hour', retime: hourly && (('dueTime' in value && next.dueTime !== before.dueTime) || before.repeat?.freq !== 'hour') });
     assertReminderComplete(next);
     next.reminderAt = computeReminderAt(next);
     tasks[i] = next;
@@ -573,7 +606,7 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
   /**
    * Completes a task. A repeating task is moved to its next date (back in To do) and a
    * completed copy is kept for history; the copy is returned with
-   * { repeated: true, seriesId, nextDueDate }. When the rule has run out, the task is
+   * { repeated: true, seriesId, nextDueDate, nextDueTime (hourly rules only) }. When the rule has run out, the task is
    * simply completed and returned with { seriesEnded: true }.
    */
   function completeTask(id) {
@@ -581,21 +614,27 @@ export function createTasks({ getSettings = () => ({ defaultReminderTime: '09:00
     const now = new Date().toISOString();
     const task = tasks[i];
     if (task.repeat && task.status === 'pending') {
-      const step = recurrence.advance(task.repeat, task.dueDate, todayKey());
+      const step = recurrence.advance(task.repeat, task.dueDate, todayKey(), { time: task.dueTime, now: toTimeKey(new Date()) });
       if (!step.ended) {
         const copy = { ...copyTask(task), id: deriveId(`${task.id}|${task.dueDate}|${task.repeat.count || 0}`), status: 'completed', stage: DONE_STAGE, completedAt: now, updatedAt: now, repeat: null, alarmSound: false, alertRepeat: 0, reminderEnabled: false, reminderOffset: null, reminderAt: null };
         while (tasks.some((t) => t.id === copy.id)) copy.id = generateId();
         const shift = dayDiff(step.next, parseDateKey(task.dueDate));
-        const next = { ...task, dueDate: step.next, stage: TODO_STAGE, updatedAt: now, repeat: { ...task.repeat, count: step.count }, draft: null };
+        // An hourly rule moves the time as well as the day.
+        const next = { ...task, dueDate: step.next, ...(step.time ? { dueTime: step.time } : {}), stage: TODO_STAGE, updatedAt: now, repeat: { ...task.repeat, count: step.count }, draft: null };
         // A reminder at a fixed date & time moves along with the task.
-        if (next.reminderOffset === 'custom' && next.reminderAt) { const r = new Date(next.reminderAt); r.setDate(r.getDate() + shift); next.reminderAt = r.toISOString(); }
+        if (next.reminderOffset === 'custom' && next.reminderAt) {
+          const r = new Date(next.reminderAt);
+          const [was, will] = [combineDateTime(task.dueDate, task.dueTime), combineDateTime(next.dueDate, next.dueTime)];
+          if (step.time && was && will) r.setTime(r.getTime() + will.getTime() - was.getTime()); else r.setDate(r.getDate() + shift);
+          next.reminderAt = r.toISOString();
+        }
         next.reminderAt = computeReminderAt(next);
         recentRepeats.set(copy.id, copyTask(task));
         if (recentRepeats.size > 20) recentRepeats.delete(recentRepeats.keys().next().value);
         tasks[i] = next;
         tasks.push(copy);
         commit([id, copy.id]);
-        return { ...copyTask(copy), repeated: true, seriesId: id, nextDueDate: step.next };
+        return { ...copyTask(copy), repeated: true, seriesId: id, nextDueDate: step.next, nextDueTime: step.time || null };
       }
       tasks[i] = { ...task, status: 'completed', stage: DONE_STAGE, completedAt: now, updatedAt: now, repeat: { ...task.repeat, count: step.count } };
       commit([id]);

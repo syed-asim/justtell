@@ -1,5 +1,5 @@
 /** Translations, plus the texts that are put together from parts: repeats and reminders. */
-import { getLocale, parseDateKey } from '../dates.js';
+import { formatTime, getLocale, parseDateKey } from '../dates.js';
 import { describeRepeat, nthOfMonth, shortRepeat } from '../recurrence.js';
 import en from './en.js';
 import es from './es.js';
@@ -116,6 +116,7 @@ export function repeatLabel(rule, lang, { short = false } = {}) {
     else parts.push(`${weekdayName(start.getDay(), lang)} (${rule.monthBy === 'lastWeekday' ? t('repeat.lastWeek') : t('repeat.weekNumber', { n: nthOfMonth(start) })})`);
   } else if (rule.freq === 'year' && start && !short) parts.push(every, start.toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'long' }));
   else parts.push(every);
+  if (!short && rule.freq === 'hour' && rule.last) parts.push(t('repeat.lastAt', { time: formatTime(rule.last) }));
   if (!short && rule.limit) parts.push(`×${formatNumber(rule.limit, lang)}`);
   else if (!short && rule.until) parts.push(t('repeat.until', { date: parseDateKey(rule.until).toLocaleDateString(localeOf(lang), { day: 'numeric', month: 'short', year: 'numeric' }) }));
   return parts.join(' · ');

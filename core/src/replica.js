@@ -10,7 +10,7 @@ import { generateId } from './ids.js';
 import { canonical, isDeleted, keyOf, lastChange, mergeOp, recordToTask, taskToData } from './records.js';
 import { stageNames } from './i18n/index.js';
 
-export const DEFAULT_SETTINGS = Object.freeze({ language: null, defaultReminderTime: '09:00', snoozeMinutes: 10, stageOrder: null, chatClearedAt: null, declined: [], plan: { day: null, no: 0 }, morning: true });
+export const DEFAULT_SETTINGS = Object.freeze({ language: null, defaultReminderTime: '09:00', snoozeMinutes: 10, stageOrder: null, chatClearedAt: null, declined: [], plan: { day: null, no: 0 }, morning: true, memory: true, memoryTold: false, facts: [], taskLanguage: null });
 const UNDO_WINDOW = 24 * 3_600_000;
 
 export function createReplica({ now = Date.now, language = 'en' } = {}) {
@@ -118,7 +118,9 @@ export function createReplica({ now = Date.now, language = 'en' } = {}) {
   function put(kind, rid, set) {
     const op = makeOp(kind, rid, set, stamp());
     applyOps([op]);
-    if (kind === 'settings' || kind === 'stage') rebuild();
+    // What is remembered about the person changes nothing in the tasks: the engine is left as it is, with whatever a message has done to it so far.
+    const aboutThePerson = kind === 'settings' && Object.keys(set).every((k) => ['memory', 'memoryTold', 'facts'].includes(k));
+    if ((kind === 'settings' && !aboutThePerson) || kind === 'stage') rebuild();
     return op;
   }
 

@@ -265,7 +265,7 @@ test('only actions from the list, on tasks that exist, with valid values, are ac
   const bad = [
     null, 'add milk', {}, [], Array(MAX_ACTIONS + 1).fill({ do: 'none', why: 'talk' }),
     [{ do: 'run', code: 'process.exit()' }], [{ do: 'add' }], [{ do: 'add', title: '' }], [{ do: 'add', title: 'x'.repeat(201) }], [{ do: 'add', title: { toString: () => 'x' } }],
-    [{ do: 'add', title: 'x', date: 'tomorrow' }], [{ do: 'add', title: 'x', date: '2026-02-31' }], [{ do: 'add', title: 'x', time: '25:00' }], [{ do: 'add', title: 'x', repeat: { freq: 'hour' } }], [{ do: 'add', title: 'x', repeat: 'daily' }],
+    [{ do: 'add', title: 'x', date: 'tomorrow' }], [{ do: 'add', title: 'x', date: '2026-02-31' }], [{ do: 'add', title: 'x', time: '25:00' }], [{ do: 'add', title: 'x', repeat: { freq: 'minute' } }], [{ do: 'add', title: 'x', repeat: { freq: 'hour', every: 24 } }], [{ do: 'add', title: 'x', repeat: 'daily' }],
     [{ do: 'done', id: 'c' }], [{ do: 'delete' }], [{ do: 'move', id: 'a' }], [{ do: 'rename', id: 'a' }], [{ do: 'repeat', id: 'a' }], [{ do: 'done', id: 'a' }, { do: 'explode' }],
   ];
   for (const list of bad) assert.throws(() => checkActions(list, ids), /^Error: action:/, JSON.stringify(list)?.slice(0, 80));

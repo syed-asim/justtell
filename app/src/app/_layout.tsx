@@ -56,6 +56,7 @@ function Screens() {
           <Stack.Screen name="conversation" />
           <Stack.Screen name="did" />
           <Stack.Screen name="stages" />
+          <Stack.Screen name="memory" />
         </Stack.Protected>
         <Stack.Protected guard={!inside && phase !== 'needsName'}>
           <Stack.Screen name="sign-in" options={{ animation: 'fade' }} />

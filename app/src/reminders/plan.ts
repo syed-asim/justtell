@@ -1,5 +1,5 @@
 /** Works out which notifications the phone should have waiting. No phone code here, so it can be tested. */
-import { formatDueLabel, formatNumber, formatTime, nextOccurrence, plural, translate, type Client, type MorningMessage, type Repeat, type Task } from '@justtell/core';
+import { combineDateTime, formatDueLabel, formatNumber, formatTime, nextOccurrence, nextSlot, plural, translate, type Client, type MorningMessage, type Repeat, type Task } from '@justtell/core';
 
 export interface Planned { id: string; taskId: string; at: number; title: string; body: string; alarm: boolean; /** The morning message for this day, not a task's reminder. */ morning?: string }
 export interface Snooze { taskId: string; at: number }
@@ -8,6 +8,8 @@ export interface Snooze { taskId: string; at: number }
 export const MAX_PLANNED = 60;
 const FOLLOW_UPS = 5;
 const COMING = 4;
+/** An hourly task: enough of its next times to last the day, also when the app is not opened again. */
+const COMING_HOURLY = 12;
 const AHEAD = 60 * 86_400_000;
 
 /** Short and stable, so an unchanged notification isn't scheduled again. */
@@ -40,9 +42,22 @@ export function planReminders(tasks: Task[], { now, language, snoozes = [] }: { 
     if (task.status !== 'pending' || !task.reminderEnabled || !task.reminderAt) continue;
     const first = Date.parse(task.reminderAt);
     // A repeating task keeps reminding on its next days, even if this one is never ticked off.
-    const times: { at: number; dueDate: string | null }[] = [{ at: first, dueDate: task.dueDate }];
+    const times: { at: number; dueDate: string | null; dueTime?: string }[] = [{ at: first, dueDate: task.dueDate }];
     const rule = task.repeat as Repeat | null;
-    if (rule && task.dueDate && rule.from === 'schedule') {
+    const due = rule?.freq === 'hour' && task.dueDate && task.dueTime ? combineDateTime(task.dueDate, task.dueTime) : null;
+    if (rule && due && rule.from === 'schedule') {
+      // Every so many hours: the times that follow this one, each as long before its own time as this reminder is.
+      const lead = due.getTime() - first;
+      let slot = { date: task.dueDate!, time: task.dueTime! };
+      const left = rule.limit ? rule.limit - (rule.count || 0) - 1 : Infinity;
+      for (let i = 0, found = 0; i < Math.min(left, 200) && found < COMING_HOURLY; i++) {
+        slot = nextSlot(rule, slot.date, slot.time);
+        if (rule.until && slot.date > rule.until) break;
+        const at = combineDateTime(slot.date, slot.time)!.getTime() - lead;
+        if (at > now) found++;
+        times.push({ at, dueDate: slot.date, dueTime: slot.time });
+      }
+    } else if (rule && rule.freq !== 'hour' && task.dueDate && rule.from === 'schedule') {
       let date: string | null = task.dueDate;
       const left = rule.limit ? rule.limit - (rule.count || 0) - 1 : Infinity;
       for (let i = 0, found = 0; i < Math.min(left, 400) && found < COMING; i++) {
@@ -54,7 +69,7 @@ export function planReminders(tasks: Task[], { now, language, snoozes = [] }: { 
         times.push({ at: at.getTime(), dueDate: date });
       }
     }
-    times.forEach((t, i) => addWithFollowUps(task, t.at, { dueDate: t.dueDate, dueTime: task.dueTime }, times[i + 1]?.at));
+    times.forEach((t, i) => addWithFollowUps(task, t.at, { dueDate: t.dueDate, dueTime: t.dueTime ?? task.dueTime }, times[i + 1]?.at));
   }
   for (const s of snoozes) {
     const task = tasks.find((t) => t.id === s.taskId && t.status === 'pending');

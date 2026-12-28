@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, ScrollView, View } from 'react-native';
-import { LANGUAGE_LIST, formatChatTime, formatTime, span } from '@justtell/core';
+import { LANGUAGE_LIST, factsOf, formatChatTime, formatNumber, formatTime, span } from '@justtell/core';
 import { askPermission, getPermission, type Permission } from '../../reminders';
 import { useApp, useData, type ThemeChoice } from '../../state/app';
 import { saveFile } from '../../state/export-file';
@@ -21,7 +21,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const settings = client.settings();
   const status = client.status();
-  const [sheet, setSheet] = useState<'name' | 'language' | 'time' | 'snooze' | null>(null);
+  const [sheet, setSheet] = useState<'name' | 'language' | 'titles' | 'time' | 'snooze' | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [permission, setPermission] = useState<Permission>('unavailable');
@@ -62,6 +62,8 @@ export default function SettingsScreen() {
 
         <Group title={t('set.appearance')}>
           <Row testID="language-row" icon="globe" title={t('set.language')} value={LANGUAGE_LIST.find((l) => l.code === language)?.name} onPress={() => setSheet('language')} />
+          {/* Only the model writes titles in another language than they were said in: without one there is nothing to choose. */}
+          {ai ? <Row testID="titles-row" icon="edit" title={t('set.titles')} detail={settings.taskLanguage ? t('set.titlesHint') : undefined} value={LANGUAGE_LIST.find((l) => l.code === settings.taskLanguage)?.name || t('set.titlesSpoken')} onPress={() => setSheet('titles')} /> : null}
           <View style={{ padding: 12 }}><Segments<ThemeChoice> label={t('set.appearance')} value={theme} onChange={setTheme} options={[{ value: 'system', label: t('set.system') }, { value: 'light', label: t('set.light') }, { value: 'dark', label: t('set.dark') }]} /></View>
         </Group>
 
@@ -76,6 +78,13 @@ export default function SettingsScreen() {
 
         <Group title={t('tab.tasks')}><Row testID="stages-row" icon="board" title={t('stages.title')} onPress={() => router.push('/stages')} last /></Group>
 
+        {/* What the assistant remembers about the person is only used by a model: without one there is nothing to show. */}
+        {ai ? (
+          <Group>
+            <Row testID="memory-row" icon="notes" title={t('memory.title')} value={settings.memory === false ? t('form.none') : formatNumber(factsOf(settings).length, language)} onPress={() => router.push('/memory')} last />
+          </Group>
+        ) : null}
+
         <Group title={t('set.data')}>
           {process.env.EXPO_PUBLIC_PREVIEW ? null : <Row testID="export" title={t('set.export')} onPress={exportData} />}
           <Row testID="sign-out" title={t('set.signOut')} onPress={() => { void leave(); }} />
@@ -85,6 +94,8 @@ export default function SettingsScreen() {
       </ScrollView>
 
       <Picker open={sheet === 'language'} onClose={() => setSheet(null)} title={t('set.language')} value={language} options={LANGUAGE_LIST.map((l) => ({ value: l.code, label: l.name }))} onPick={setLanguage} />
+      <Picker open={sheet === 'titles'} onClose={() => setSheet(null)} title={t('set.titles')} value={settings.taskLanguage || ''} options={[{ value: '', label: t('set.titlesSpoken') }, ...LANGUAGE_LIST.map((l) => ({ value: l.code, label: l.name }))]}
+        onPick={(v) => client.setSetting('taskLanguage', (v || null) as typeof settings.taskLanguage)} />
       <Picker open={sheet === 'snooze'} onClose={() => setSheet(null)} title={t('set.snooze')} value={settings.snoozeMinutes} options={SNOOZE.map((n) => ({ value: n, label: span(n, 'minute', language) }))} onPick={(n) => client.setSetting('snoozeMinutes', n)} />
       <Sheet open={sheet === 'time'} onClose={() => setSheet(null)} title={t('set.reminderTime')}><View style={{ paddingHorizontal: 20, paddingBottom: 8 }}><TimePicker value={settings.defaultReminderTime} onChange={(v) => client.setSetting('defaultReminderTime', v)} /></View></Sheet>
       <Sheet open={sheet === 'name'} onClose={() => setSheet(null)} title={t('set.name')}>

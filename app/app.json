@@ -1,6 +1,12 @@
 {
   "expo": {
     "name": "JustTell",
-    "slug": "justtell"
+    "slug": "justtell",
+    "owner": "syedasim26",
+    "extra": {
+      "eas": {
+        "projectId": "d3c93517-94c6-4b07-9852-9b8889053e8c"
+      }
+    }
   }
 }

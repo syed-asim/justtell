@@ -13,7 +13,8 @@ import { detectLanguage } from './detect.js';
 import { plural, translate } from './i18n/index.js';
 import { createReporter } from './report.js';
 import { checkOp, isDeleted, keyOf } from './records.js';
-import { MAX_OFFER, checkActions, offerActions, runActions, sickActions } from './actions.js';
+import { MAX_ACTIONS, MAX_OFFER, checkActions, expandAll, offerActions, runActions, sickActions } from './actions.js';
+import { factsOf } from './memory.js';
 import { dayIntent } from './sense.js';
 
 export const MAX_MESSAGE = 1000;
@@ -121,8 +122,11 @@ function undo(replica, steps) {
 const OFFER_KINDS = ['plan', 'sick', 'changes', 'found'];
 const OFFER_SIZE = 16_000;
 
+const plainLine = (v, most) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most).trim() : '');
 /** One line of plain text: what a model may write as the sentence of a proposal. */
-export const cleanSay = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200).trim() : '');
+export const cleanSay = (v) => plainLine(v, 200);
+/** A model's own reply to a message: a sentence or two of plain text, on one line. */
+export const cleanReply = (v) => plainLine(v, 280);
 
 export function makeOffer({ id, kind, say, actions, day = todayKey(), unasked = false }) {
   let list = actions.slice(0, MAX_OFFER);
@@ -151,18 +155,22 @@ function fitting(log) {
 /**
  * `actions`: a list from actions.js to carry out in place of reading the text (chosen by a
  * hosted model, or by a suggestion the person accepted). `quiet`: nobody typed anything, so
- * the reply doesn't answer a message.
+ * the reply doesn't answer a message. `inWords`: the reply a model wrote along with its
+ * actions. It is the reply when every action did what it says; otherwise the app's own
+ * lines say what was done.
  * `propose`: { kind, say, actions } from a hosted model, to offer instead of doing it.
  * `answer`: { yes, skip } to the open proposal, from its buttons; `skip` lists the lines to leave out.
  * `about`: the task whose reminder the person is answering (from its notification). "Tomorrow at 5"
  * moves that task, and "it" means that task.
  *
- * @returns {{ ops: object[], reply: object, context: object, unclear: boolean, intent: 'sick' | 'plan' | null, loose: boolean }}
+ * @returns {{ ops: object[], reply: object, context: object, unclear: boolean, intent: 'sick' | 'plan' | null, loose: boolean, own: boolean }}
  * `unclear`: nothing in the message was understood. `intent`: the message was about the whole day (see sense.js).
+ * `own`: the message was the app's own business, which nobody else can answer for it: "undo", a yes or
+ * no to a proposal, or an answer to a question the rules had asked themselves.
  * `loose`: an answer to a reminder was kept as a new task without a day, for want of a better reading. A server
  * with a model asks it what was meant instead.
  */
-export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, quiet = false, propose = null, answer = null, about = null }) {
+export function runMessage({ replica, id, text = '', context = null, locale = null, actions = null, inWords = null, quiet = false, propose = null, answer = null, about = null }) {
   const { engine } = replica;
   const appLanguage = replica.currentLanguage();
   const { lang, replyLang } = detectLanguage(text, appLanguage);
@@ -184,6 +192,22 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     let undone = null;
     let result;
     let intent = null;
+    // What the assistant keeps about the person is in the settings. A change to it is one of this message's
+    // changes: sent to the server with the rest, and taken back by "undo" like the rest.
+    const settingsBefore = replica.record('settings', 'main') || { kind: 'settings', id: 'main', data: {}, times: {} };
+    const memoryOps = [];
+    const memory = {
+      on: replica.settings().memory !== false,
+      facts: () => factsOf(replica.settings()),
+      save(list) {
+        const first = list.length > 0 && !replica.settings().memoryTold;
+        memoryOps.push(replica.put('settings', 'main', { facts: list, ...(first ? { memoryTold: true } : {}) }));
+        return first;
+      },
+    };
+    const factIds = () => memory.facts().map((f) => f.id);
+    // A question the rules asked last time ("Do you mean…?") is waiting for its answer.
+    let own = Boolean(context?.pending) && !actions && !propose;
     const offer = openOffer(context);
     // A message about something else leaves the proposal to its buttons.
     let nextOffer = offer ? { ...offer, asked: false } : null;
@@ -202,7 +226,7 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
       const live = offer.actions.filter((a, i) => !skip.includes(i) && (!a.id || (offer.kind === 'changes' ? all.has(a.id) : all.get(a.id)?.status === 'pending')));
       if (!live.length) return say('offerGone');
       try {
-        const done = runActions({ engine, assistant, actions: checkActions(live, [...all.keys()], MAX_OFFER), replyLang, summary: { plan: 'planned', sick: 'cleared', found: 'found' }[offer.kind] || null });
+        const done = runActions({ engine, assistant, actions: checkActions(live, [...all.keys()], MAX_OFFER, factIds()), replyLang, memory, summary: { plan: 'planned', sick: 'cleared', found: 'found' }[offer.kind] || null });
         reporter.setContext({ ...context, pending: null, queue: [], lastTaskId: done.lastTaskId || context?.lastTaskId || null });
         return done;
       } catch (e) {
@@ -212,9 +236,9 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     };
     const typed = text.trim();
     const offered = !answer && !actions && propose && OFFER_KINDS.includes(propose.kind) ? offerActions(propose.kind, propose.actions, engine.getTasks()) : [];
-    if (answer) result = offer ? settle(Boolean(answer.yes), Array.isArray(answer.skip) ? answer.skip : []) : say('offerGone');
+    if (answer) { own = true; result = offer ? settle(Boolean(answer.yes), Array.isArray(answer.skip) ? answer.skip : []) : say('offerGone'); }
     // A typed "yes" is a yes to what was read for certain: a line that is itself a question stays out.
-    else if (!actions && offer?.asked && (assistant.says.yes(typed) || assistant.says.no(typed))) result = settle(assistant.says.yes(typed), offer.actions.flatMap((a, i) => (a.unsure ? [i] : [])));
+    else if (!actions && offer?.asked && (assistant.says.yes(typed) || assistant.says.no(typed))) { own = true; result = settle(assistant.says.yes(typed), offer.actions.flatMap((a, i) => (a.unsure ? [i] : []))); }
     else if (offered.length) {
       const n = new Set(offered.map((a) => a.id).filter(Boolean)).size;
       const fallback = propose.kind === 'plan' ? say('planSay') : propose.kind === 'sick' ? say('sickSay') : propose.kind === 'found' ? { message: foundSay(offered, replyLang) } : say(offered.some((a) => a.do === 'delete') ? 'deleteMany' : 'confirmMany', { n });
@@ -223,13 +247,23 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     } else if (actions) {
       // Checked here as well, against the tasks as they are now.
       try {
-        result = runActions({ engine, assistant, actions: checkActions(actions, engine.getTasks().map((x) => x.id)), replyLang });
+        // A group ("everything for today") is picked from the whole list here as well.
+        result = runActions({ engine, assistant, actions: checkActions(expandAll(actions, engine.getTasks()), engine.getTasks().map((x) => x.id), MAX_ACTIONS, factIds()), replyLang, memory });
+        const own = cleanReply(inWords);
+        if (own && result.asAsked) result = { ...result, message: own };
+        // A day or time the person seemed to mean, but did not say for certain: offered with a yes, not set.
+        if (result.suggested?.length) {
+          const question = own && result.asAsked ? '' : translate(replyLang, 'a.suggestSay');
+          if (question) result = { ...result, message: [result.message, question].join(' ') };
+          nextOffer = makeOffer({ id: replyId(id), kind: 'changes', say: cleanSay(question || own), actions: result.suggested });
+        }
       } catch (e) {
         if (!String(e?.message).startsWith('action:')) console.error(e);
         result = say('failed');
       }
       reporter.setContext({ ...context, pending: null, queue: [], lastTaskId: result.lastTaskId || context?.lastTaskId || null });
     } else if (reporter.isUndo(text)) {
+      own = true;
       undone = undo(replica, steps);
       const [first] = undone.log;
       result = undone.log.length > 1 ? say('undoneMany', { n: undone.log.length }) : first ? say(['RESTORED', 'REOPENED'].includes(first.type) ? 'restored' : 'undone', { title: first.title }) : undone.ops.length ? say('okay') : say('nothingToUndo');
@@ -254,7 +288,9 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
       }
     }
     const before = new Map(replica.records().map((r) => [keyOf(r.kind, r.id), r]));
-    const ops = [...(undone?.ops || []), ...replica.capture()];
+    // The settings as they were before anything was remembered or forgotten, so that it can be taken back.
+    if (memoryOps.length) before.set(keyOf('settings', 'main'), settingsBefore);
+    const ops = [...(undone?.ops || []), ...memoryOps, ...replica.capture()];
     const body = {
       role: 'assistant',
       text: [result.message, result.note].filter(Boolean).join('\n\n').slice(0, 4000),
@@ -271,7 +307,7 @@ export function runMessage({ replica, id, text = '', context = null, locale = nu
     // never picked up"): most likely it says something about the reminded task instead.
     const made = subject && !actions && body.log.length === 1 && body.log[0].type === 'ADDED' ? engine.getTask(body.log[0].taskId) : null;
     const loose = Boolean(made && !made.dueDate && !made.repeat);
-    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history, ...(nextOffer ? { offer: nextOffer } : {}) }, unclear: Boolean(result.unclear), intent, loose };
+    return { ops, reply: { id: replyId(id), ...body }, context: { ...reporter.getContext(), undo: history, ...(nextOffer ? { offer: nextOffer } : {}) }, unclear: Boolean(result.unclear), intent, loose, own };
   } finally {
     engine.setIdSource(null);
     setLocale(localeBefore);

@@ -117,6 +117,10 @@ export function createEnglish(T, { getSettings }) {
     const rules = [
       [/[,\s]+(?:every|each)\s+week\s*days?\b|[,\s]+on\s+weekdays\b|[,\s]+(?:every|each)\s+work\s*day\b|[,\s]+(?:on\s+)?weekdays\b/i, () => ({ freq: 'week', days: [1, 2, 3, 4, 5] })],
       [/[,\s]+(?:every|each)\s+weekend\b|[,\s]+on\s+weekends\b/i, () => ({ freq: 'week', days: [0, 6] })],
+      // Hours stay inside a day: "every 48 hours" is every 2 days.
+      [/[,\s]+(?:every|each)\s+other\s+hour\b/i, () => ({ freq: 'hour', every: 2 })],
+      [/[,\s]+(?:every|each)\s+(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(?:hours|hrs)\b/i, (m) => { const n = toNumber(m[1]); return n < 24 ? { freq: 'hour', every: n } : { freq: 'day', every: Math.round(n / 24) }; }],
+      [/[,\s]+(?:(?:every|each)\s+hour|hourly|once\s+an\s+hour)\b/i, () => ({ freq: 'hour' })],
       [/[,\s]+(?:every|each)\s+other\s+(day|week|month|year)\b/i, (m) => ({ freq: UNIT[m[1].toLowerCase()], every: 2 })],
       [/[,\s]+(?:every|each)\s+(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(days|weeks|months|years)\b/i, (m) => ({ freq: UNIT[m[2].toLowerCase()], every: toNumber(m[1]) })],
       [/[,\s]+(?:fortnightly|bi-?weekly)\b/i, () => ({ freq: 'week', every: 2 })],
@@ -578,7 +582,7 @@ export function createEnglish(T, { getSettings }) {
       case 'complete': {
         if (task.status === 'completed') return reply(`${quote(t)} is already marked as completed.`);
         const done = completeTask(task.id);
-        const next = done.nextDueDate ? ` It comes back ${whenPhrase({ ...task, dueDate: done.nextDueDate }, 'on')}.` : '';
+        const next = done.nextDueDate ? ` It comes back ${whenPhrase({ ...task, dueDate: done.nextDueDate, ...(done.nextDueTime ? { dueTime: done.nextDueTime } : {}) }, 'on')}.` : '';
         return reply(`Nice work! I've marked ${quote(t)} as completed.${next}`, { actionLog: [logEntry('Completed', done)] });
       }
       case 'reopen': {

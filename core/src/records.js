@@ -130,6 +130,17 @@ const CHECKS = {
     plan: (v) => ({ day: orNull((d) => { if (!isValidDateKey(d)) throw new Error('date'); return d; })(v?.day), no: whole(v?.no ?? 0, 0, 99) }),
     // The morning message on a full day (a notification): on unless the person turned it off.
     morning: bool,
+    // The language the assistant writes task titles in, or null: the language the person speaks.
+    taskLanguage: (v) => (v === null ? null : oneOf(v, LANGUAGES)),
+    // What the assistant may remember about the person (see memory.js): on unless they turned it off,
+    // whether they were told where to find it, and the things they said about themselves.
+    memory: (v) => (v === null ? true : bool(v)),
+    memoryTold: (v) => (v === null ? false : bool(v)),
+    facts: (v) => {
+      if (v === null) return [];
+      if (!Array.isArray(v) || v.length > 20) throw new Error('list');
+      return v.map((f) => ({ id: slug(f?.id), text: text(f?.text, 160), at: iso(f?.at) }));
+    },
   },
   message: {
     body: (v) => ({

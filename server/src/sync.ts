@@ -74,6 +74,31 @@ export async function allRecords(q: Queries, userId: string, { messages = true }
   return q.query<DataRecord & { [k: string]: any }>(`SELECT kind, id, data, times FROM records WHERE user_id = $1 ${messages ? '' : "AND kind <> 'message'"}`, [userId]);
 }
 
+/** How much of a conversation a model is shown: the last few things said, each cut to a few sentences, and nothing from an earlier sitting. */
+export const TALK_TURNS = 10;
+export const TALK_LENGTH = 400;
+export const TALK_MINUTES = 120;
+export interface Said { who: 'person' | 'you'; text: string; /** For a reply: the tasks (their ids) it was about, in the order they were said. */ tasks?: string[] }
+
+/**
+ * The last things said before a message, oldest first, so that a model can follow a
+ * conversation: an answer to its own question, "no, the other one", "the second one".
+ * Never what was said before the person cleared the chat. `except`: the message itself.
+ * In the order things reached the server, not by the phones' clocks: a phone a few seconds
+ * fast would otherwise put a question after its answer.
+ */
+export async function recentTalk(q: Queries, userId: string, except: string, now = Date.now()): Promise<Said[]> {
+  const rows = await q.query<{ role: string | null; text: string | null; log: unknown }>(`SELECT m.data->'body'->>'role' AS role, m.data->'body'->>'text' AS text, m.data->'body'->'log' AS log
+    FROM records m LEFT JOIN records s ON s.user_id = m.user_id AND s.kind = 'settings' AND s.id = 'main'
+    WHERE m.user_id = $1 AND m.kind = 'message' AND m.id <> $2 AND m.data->'body'->>'createdAt' > $3
+      AND (s.data->>'chatClearedAt' IS NULL OR m.data->'body'->>'createdAt' > s.data->>'chatClearedAt')
+    ORDER BY m.rev DESC LIMIT $4`, [userId, except, new Date(now - TALK_MINUTES * 60_000).toISOString(), TALK_TURNS]);
+  return rows.reverse().filter((r) => typeof r.text === 'string' && r.text.trim()).map((r) => {
+    const about = [...new Set((Array.isArray(r.log) ? r.log : []).map((e) => (e as { taskId?: unknown } | null)?.taskId).filter((x): x is string => typeof x === 'string'))];
+    return { who: r.role === 'user' ? 'person' as const : 'you' as const, text: r.text!.replace(/\s+/g, ' ').trim().slice(0, TALK_LENGTH), ...(r.role !== 'user' && about.length ? { tasks: about } : {}) };
+  });
+}
+
 /** Removes the content of things deleted a month ago, cleared chats, and expired sign-in data. */
 export async function cleanUp(q: Queries): Promise<void> {
   await q.query(`UPDATE records SET data = jsonb_build_object('deletedAt', data->'deletedAt'), times = jsonb_build_object('deletedAt', times->'deletedAt')

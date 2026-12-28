@@ -23,21 +23,32 @@ export function audioKind(type: unknown): string | null {
   return kind in KINDS ? kind : null;
 }
 
+/** How long a hint may be: Whisper reads at most about 220 tokens of one, and keeps the end of a longer one. */
+export const MAX_HINT = 600;
+
 export interface Transcriber {
-  /** The words in a recording, or '' when nothing was said. `language`: a hint (a two-letter code), or null to let the service tell. */
-  transcribe(input: { audio: Uint8Array; type: string; language: string | null }): Promise<string>;
+  /**
+   * The words in a recording, or '' when nothing was said. `language`: a hint (a two-letter code), or null to
+   * let the service tell. `hint`: words the person is likely to say (the names on their list), or null.
+   */
+  transcribe(input: { audio: Uint8Array; type: string; language: string | null; hint?: string | null; /** The languages the person speaks, most likely first. */ languages?: string[] }): Promise<string>;
 }
 
 export function createTranscriber(config: SpeechConfig | null, fetcher: typeof fetch = fetch): Transcriber | null {
   if (!config) return null;
   const url = `${(config.baseUrl || OPENAI_URL).replace(/\/+$/, '')}/audio/transcriptions`;
   return {
-    async transcribe({ audio, type, language }) {
+    async transcribe({ audio, type, language, hint = null, languages = [] }) {
       const form = new FormData();
       form.append('file', new Blob([audio], { type }), `speech.${KINDS[type] || 'webm'}`);
       form.append('model', config.model);
       form.append('response_format', 'json');
-      if (language) form.append('language', language);
+      // A speech server of one's own gets the person's languages to choose among, and no language forced on it:
+      // someone whose app is in Urdu may speak English. OpenAI's API takes one language, as a hint.
+      if (config.provider === 'local' && languages.length) form.append('languages', languages.join(','));
+      else if (language) form.append('language', language);
+      // "prompt" is the name OpenAI's API gives it, and the speech servers people run themselves follow it.
+      if (hint && config.hints) form.append('prompt', hint.slice(-MAX_HINT));
       let response: Response;
       try {
         response = await fetcher(url, { method: 'POST', headers: config.key ? { authorization: `Bearer ${config.key}` } : {}, body: form, signal: AbortSignal.timeout(config.timeout) });

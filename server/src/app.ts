@@ -3,7 +3,7 @@ import Fastify, { type FastifyRequest } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
 import { LANGUAGES, MAX_CONTEXT, MAX_MESSAGE, MAX_READ, replyId, type Message } from '@justtell/core';
 import { AiFailure, createInterpreter, fillName, type Answer, type Interpreter, type Picture } from './ai/index.ts';
-import { answer, foundOffer, planMoment, planOffer, readMoment, safeTimeZone, type MessageRequest, type Moment } from './assistant.ts';
+import { answer, foundOffer, planMoment, planOffer, readMoment, safeTimeZone, speechHint, speechLanguages, type MessageRequest, type Moment } from './assistant.ts';
 import { cleanName, createAuth, type Session } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
@@ -11,7 +11,7 @@ import { Refused } from './errors.ts';
 import { createBurstLimit, createLimits } from './limits.ts';
 import { createSenders, type Senders } from './senders.ts';
 import { MAX_AUDIO, audioKind, createTranscriber, type Transcriber } from './speech.ts';
-import { allRecords, applyOps, changesSince, lockUser } from './sync.ts';
+import { allRecords, applyOps, changesSince, lockUser, recentTalk } from './sync.ts';
 
 export interface AppOptions { db: Db; config: Config; senders?: Senders; googleKeys?: JWTVerifyGetKey; logger?: boolean; /** For tests: a model that is not a real one. */ interpreter?: Interpreter | null; /** For tests: a speech service that is not a real one. */ transcriber?: Transcriber | null }
 type Body = Record<string, unknown>;
@@ -100,16 +100,18 @@ export async function createApp({ db, config, senders = createSenders(config), g
     if (JSON.stringify(b.context ?? null).length > MAX_CONTEXT) throw new Refused('bad_request');
     // An answer to a reminder names the task it is about. One that isn't there is simply not used.
     const about = typeof b.about === 'string' && /^[\w-]{8,64}$/.test(b.about) ? b.about : null;
-    const input = { id, text: text.trim(), timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language), about };
+    const input = { id, text: text.trim(), timeZone: safeTimeZone(b.timeZone), locale: typeof b.locale === 'string' ? b.locale.slice(0, 40) : null, language: languageOf(b.language), about, longFrom: config.ai?.longFrom ?? 0 };
     /** One go at answering. With a model at hand and a message it could help with, nothing is saved yet and the question for the model comes back instead. */
-    const attempt = (mayAsk: boolean, actions: unknown[] | null = null, propose: MessageRequest['propose'] = null) => db.tx(async (q) => {
+    const attempt = (mayAsk: boolean, actions: unknown[] | null = null, propose: MessageRequest['propose'] = null, say: unknown = null) => db.tx(async (q) => {
       let { rev, rejected } = await applyOps(q, userId, await lockUser(q, userId), b.ops);
       // A phone that didn't get our answer sends the message again: give the same answer.
       const [done] = await q.query<{ data: { body: Omit<Message, 'id'> } }>("SELECT data FROM records WHERE user_id = $1 AND kind = 'message' AND id = $2", [userId, replyId(id)]);
       let reply: Message; let { context } = b;
       if (done) reply = { id: replyId(id), ...done.data.body };
       else {
-        const result = answer({ ...input, context, actions, propose, records: await allRecords(q, userId, { messages: false }) });
+        // Only a question for a model needs what was said before: the rules don't use it.
+        const before = mayAsk ? await recentTalk(q, userId, id) : [];
+        const result = answer({ ...input, context, actions, propose, say, before, records: await allRecords(q, userId, { messages: false }) });
         if (mayAsk && result.moment) return { ask: result.moment };
         ({ rev } = await applyOps(q, userId, rev, result.ops));
         ({ reply, context } = result);
@@ -124,9 +126,9 @@ export async function createApp({ db, config, senders = createSenders(config), g
     if (!got) return attempt(false);
     // About the whole day ("I'm sick", "plan my day"): offered, not done.
     if (first.ask.mode !== 'message') return attempt(false, null, { kind: first.ask.mode, say: got.say, actions: got.actions });
-    // Deleting several tasks on a model's reading of one message is shown first as well.
-    const deletes = got.actions.filter((a) => (a as { do?: unknown } | null)?.do === 'delete').length;
-    return deletes > 1 ? attempt(false, null, { kind: 'changes', actions: got.actions }) : attempt(false, got.actions);
+    // What the model did comes with its own short reply. A sweep of many tasks is turned into a question
+    // first (see answer() in assistant.ts): it needs the whole list to know how many tasks a group holds.
+    return attempt(false, got.actions, null, got.say);
   });
 
   // A plan for today that nobody typed a message for (the app asks once, in the morning).
@@ -154,8 +156,14 @@ export async function createApp({ db, config, senders = createSenders(config), g
     // The app's language is a hint for the speech service. English is the app's default, and
     // many people speak another language than their phone shows: then the service tells by itself.
     const language = languageOf(b.language);
+    const records = await allRecords(db, userId);
+    // The names on their list, so that the people, places and things they talk about are heard as what they are.
+    const hint = config.speech?.hints ? speechHint(records, language) : null;
+    // The languages they speak, so that speech to text chooses among those when it is unsure.
+    const phone = Array.isArray(b.languages) ? b.languages.filter((c): c is string => typeof c === 'string' && /^[a-z]{2,3}$/.test(c)).slice(0, 8) : [];
+    const languages = speechLanguages(records, language, phone);
     try {
-      return { text: (await transcriber.transcribe({ audio, type, language: language === 'en' ? null : language })).slice(0, MAX_MESSAGE) };
+      return { text: (await transcriber.transcribe({ audio, type, language: language === 'en' ? null : language, hint, languages })).slice(0, MAX_MESSAGE) };
     } catch (error) {
       req.log.warn({ speech: error instanceof AiFailure ? error.reason : 'error' }, 'a recording was not turned into text');
       throw new Refused('voice_failed', 502);
@@ -176,7 +184,9 @@ export async function createApp({ db, config, senders = createSenders(config), g
     const timeZone = safeTimeZone(b.timeZone);
     try {
       await limit('ai', userId, config.ai?.perDay ?? 300, 86_400);
-      const moment = readMoment({ timeZone, language: languageOf(b.language) });
+      // The language they want their task titles in, if they chose one.
+      const [own] = await db.query<{ language: string | null }>("SELECT data->>'taskLanguage' AS language FROM records WHERE user_id = $1 AND kind = 'settings' AND id = 'main'", [userId]);
+      const moment = readMoment({ timeZone, language: languageOf(b.language), titles: own?.language && (LANGUAGES as readonly string[]).includes(own.language) ? own.language : null });
       const found = await interpreter.read(picture ? { ...moment, image: { data: b.image as string, type: b.type as Picture['type'] } } : { ...moment, text });
       return found ? { read: true, offer: foundOffer(timeZone, found) } : { read: false, offer: null };
     } catch (error) {

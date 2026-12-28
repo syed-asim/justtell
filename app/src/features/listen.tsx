@@ -5,6 +5,7 @@ import { Modal, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiError } from '@justtell/core';
 import { useApp } from '../state/app';
+import { deviceLanguages } from '../state/device';
 import { T, Tap } from '../ui/kit';
 import { useOverlay } from '../ui/overlay';
 import { useTheme } from '../ui/theme';
@@ -113,7 +114,7 @@ export function Listen({ onClose, onText }: { onClose: () => void; onText: (text
       const made = await recording.stop(keep);
       if (!made) return;
       if (made === 'quiet') { notify({ text: t('voice.none') }); return; }
-      const { text } = await api.voice({ ...made, language });
+      const { text } = await api.voice({ ...made, language, languages: deviceLanguages() });
       if (text.trim()) onText(text.trim()); else notify({ text: t('voice.none') });
     } catch (e) {
       notify({ text: e instanceof ApiError && e.offline ? errorText(e) : t('voice.failed') });

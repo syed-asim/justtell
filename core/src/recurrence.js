@@ -4,20 +4,27 @@
  * A repeating task is one task that moves to its next date when it is completed
  * (a completed copy is kept for history). Rules are plain data, validated here:
  *
- *   { freq: 'day'|'week'|'month'|'year', every: 1–99,
+ *   { freq: 'hour'|'day'|'week'|'month'|'year', every: 1–99 (hours: 1–23),
  *     days: [0–6] (weekly only; 0 = Sunday), monthBy: 'date'|'weekday'|'lastWeekday' (monthly only),
+ *     first: 'HH:MM', last: 'HH:MM'|null (hourly only: the day's first time, and the time after which there is none),
  *     from: 'schedule'|'completion', start: 'YYYY-MM-DD', until: 'YYYY-MM-DD'|null,
  *     limit: 1–999|null (total times), count: completed so far }
  *
  * "schedule" follows the calendar (every Monday stays on Mondays even if you finish
  * late); "completion" counts from the day you complete it (water plants 3 days after
  * you last did). Dates are local YYYY-MM-DD keys; times stay on the task.
+ *
+ * An hourly rule stays inside the day: from the task's time on, every so many hours ("from
+ * 10, every 2 hours": 12, 2 pm, 4 pm…). It never runs past midnight, nor past `last` when
+ * that is set; the day after, it starts again at `first`. So the task's time moves too.
  */
-import { isValidDateKey, parseDateKey, toDateKey, addDays, getLocale } from './dates.js';
+import { isValidDateKey, isValidTimeKey, parseDateKey, toDateKey, toTimeKey, addDays, formatTime, getLocale, pad2 } from './dates.js';
 
-const FREQS = ['day', 'week', 'month', 'year'];
+const FREQS = ['hour', 'day', 'week', 'month', 'year'];
 const MONTH_BY = ['date', 'weekday', 'lastWeekday'];
 const MAX_EVERY = 99;
+/** Every 24 hours is every day. */
+const MAX_HOURS = 23;
 const MAX_LIMIT = 999;
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -41,10 +48,16 @@ function normalizeRepeat(raw, anchor = null) {
   if (raw === null || raw === undefined || raw === false || raw === '' || raw === 'none') return { ok: true, value: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, value: null, error: "That repeat setting isn't valid." };
   const freq = String(raw.freq || '').toLowerCase();
-  if (!FREQS.includes(freq)) return { ok: false, value: null, error: 'Repeat must be daily, weekly, monthly or yearly.' };
+  if (!FREQS.includes(freq)) return { ok: false, value: null, error: 'Repeat must be hourly, daily, weekly, monthly or yearly.' };
   const every = raw.every === undefined || raw.every === null ? 1 : Number(raw.every);
-  if (!Number.isInteger(every) || every < 1 || every > MAX_EVERY) return { ok: false, value: null, error: `Repeat every 1 to ${MAX_EVERY}.` };
+  const most = freq === 'hour' ? MAX_HOURS : MAX_EVERY;
+  if (!Number.isInteger(every) || every < 1 || every > most) return { ok: false, value: null, error: `Repeat every 1 to ${most}.` };
   const value = { freq, every, from: raw.from === 'completion' ? 'completion' : 'schedule' };
+  if (freq === 'hour') {
+    value.first = isValidTimeKey(raw.first) ? raw.first : null;
+    // A last time before the first one would leave no time at all.
+    value.last = isValidTimeKey(raw.last) && (!value.first || raw.last >= value.first) ? raw.last : null;
+  }
   if (freq === 'week') {
     const days = Array.isArray(raw.days) ? [...new Set(raw.days.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort() : [];
     value.days = days;
@@ -97,6 +110,8 @@ function nextOccurrence(rule, afterKey) {
   const every = rule.every || 1;
   if (utcDay(after) < utcDay(s)) after = addDays(s, -1); // the start date itself can be the first
   switch (rule.freq) {
+    // Every day has its times: see nextSlot() for the time of day.
+    case 'hour': return toDateKey(addDays(after, 1));
     case 'day': {
       const diff = utcDay(after) - utcDay(s);
       return toDateKey(addDays(s, (Math.floor(diff / every) + 1) * every));
@@ -138,6 +153,33 @@ function firstOnOrAfter(rule, key) {
   return nextOccurrence(rule, toDateKey(addDays(parseDateKey(key), -1)));
 }
 
+const minutesOf = (timeKey) => Number(timeKey.slice(0, 2)) * 60 + Number(timeKey.slice(3, 5));
+
+/**
+ * Hourly rules: the time that follows (dateKey, timeKey). The next one on the same day or,
+ * when that would be after the day's last one or past midnight, the first one of the day
+ * after. Returns { date, time }.
+ */
+function nextSlot(rule, dateKey, timeKey) {
+  const first = rule.first || timeKey;
+  const last = rule.last && rule.last >= first ? minutesOf(rule.last) : 24 * 60 - 1;
+  const next = minutesOf(timeKey) + (rule.every || 1) * 60;
+  if (next <= last) return { date: dateKey, time: `${pad2(Math.floor(next / 60))}:${pad2(next % 60)}` };
+  return { date: toDateKey(addDays(parseDateKey(dateKey), 1)), time: first };
+}
+
+/** Hourly rules: the first time after the task's own that is still to come. Returns { date, time }. */
+function slotAfter(rule, dateKey, timeKey, nowKey, nowTime) {
+  const r = rule.first ? rule : { ...rule, first: timeKey };
+  // Days behind: today's first time is where to look from.
+  let slot = dateKey < nowKey ? { date: toDateKey(addDays(parseDateKey(nowKey), -1)), time: '23:59' } : { date: dateKey, time: timeKey };
+  for (let i = 0; i < 60; i++) {
+    slot = nextSlot(r, slot.date, slot.time);
+    if (slot.date > nowKey || (slot.date === nowKey && slot.time > nowTime)) break;
+  }
+  return slot;
+}
+
 function addUnits(d, freq, n) {
   if (freq === 'day') return addDays(d, n);
   if (freq === 'week') return addDays(d, 7 * n);
@@ -151,10 +193,19 @@ function addUnits(d, freq, n) {
  * Works out where a repeating task goes after it is completed today.
  * Late or early, the next date is always after both the current date and today,
  * so a task never comes back already overdue (or twice on the same day).
- * Returns { next, count, ended }.
+ * Returns { next, count, ended }, and for an hourly rule also `time`: the task's new time.
+ * `clock`: { time: the task's time, now: the time of day now }, which an hourly rule needs.
  */
-function advance(rule, dueKey, todayKey) {
+function advance(rule, dueKey, todayKey, clock = null) {
   const count = (rule.count || 0) + 1;
+  if (rule.freq === 'hour') {
+    const now = isValidTimeKey(clock?.now) ? clock.now : toTimeKey(new Date());
+    const time = isValidTimeKey(clock?.time) ? clock.time : rule.first || now;
+    // Counted from now: so many hours on, or tomorrow's first when that is too late in the day.
+    const slot = rule.from === 'completion' ? nextSlot(rule.first ? rule : { ...rule, first: time }, todayKey, now) : slotAfter(rule, dueKey || todayKey, time, todayKey, now);
+    const over = (rule.limit && count >= rule.limit) || (rule.until && slot.date > rule.until);
+    return { next: over ? null : slot.date, time: over ? null : slot.time, count, ended: Boolean(over) };
+  }
   let next;
   if (rule.from === 'completion') {
     next = toDateKey(addUnits(parseDateKey(todayKey), rule.freq, rule.every || 1));
@@ -187,9 +238,10 @@ function describeRepeat(rule, { withEnd = true } = {}) {
   const n = rule.every || 1;
   let text;
   if (rule.from === 'completion') {
-    const unit = { day: 'day', week: 'week', month: 'month', year: 'year' }[rule.freq];
+    const unit = { hour: 'hour', day: 'day', week: 'week', month: 'month', year: 'year' }[rule.freq];
     text = `${n === 1 ? `1 ${unit}` : `${n} ${unit}s`} after each completion`;
-  } else if (rule.freq === 'day') text = n === 1 ? 'Every day' : `Every ${n} days`;
+  } else if (rule.freq === 'hour') text = n === 1 ? 'Every hour' : `Every ${n} hours`;
+  else if (rule.freq === 'day') text = n === 1 ? 'Every day' : `Every ${n} days`;
   else if (rule.freq === 'week') {
     const days = mondayFirst(weekDays(rule));
     if (n === 1 && sameList([...days].sort(), WEEKDAYS_SET)) text = 'Every weekday';
@@ -198,6 +250,7 @@ function describeRepeat(rule, { withEnd = true } = {}) {
     else text = `${n === 1 ? 'Every week' : `Every ${n} weeks`} on ${joinDays(days, days.length > 2 ? DAY_SHORT : DAY_LONG)}`;
   } else if (rule.freq === 'month') text = `${n === 1 ? 'Every month' : `Every ${n} months`} ${monthPhrase(rule, s)}`.trim();
   else text = `${n === 1 ? 'Every year' : `Every ${n} years`}${s ? ` on ${formatDay(rule.start, { day: 'numeric', month: 'long' })}` : ''}`;
+  if (rule.freq === 'hour' && rule.last) text += `, last at ${formatTime(rule.last)}`;
   if (withEnd) {
     if (rule.limit) {
       const left = Math.max(0, rule.limit - (rule.count || 0));
@@ -223,8 +276,8 @@ function shortRepeat(rule) {
     const names = days.length > 2 ? days.map((d) => DAY_SHORT[d].slice(0, 2)).join(' ') : joinDays(days, DAY_SHORT);
     return n === 1 ? names : `Every ${n} wks · ${names}`;
   }
-  const word = { day: ['Daily', 'days'], month: ['Monthly', 'months'], year: ['Yearly', 'years'] }[rule.freq];
+  const word = { hour: ['Hourly', 'hours'], day: ['Daily', 'days'], month: ['Monthly', 'months'], year: ['Yearly', 'years'] }[rule.freq];
   return n === 1 ? word[0] : `Every ${n} ${word[1]}`;
 }
 
-export { FREQS, MONTH_BY, MAX_EVERY, MAX_LIMIT, DAY_SHORT, DAY_LONG, ORDINAL, nthOfMonth, isLastOfMonth, normalizeRepeat, nextOccurrence, firstOnOrAfter, advance, describeRepeat, repeatPhrase, shortRepeat, monthPhrase };
+export { FREQS, MONTH_BY, MAX_EVERY, MAX_HOURS, MAX_LIMIT, DAY_SHORT, DAY_LONG, ORDINAL, nthOfMonth, isLastOfMonth, normalizeRepeat, nextOccurrence, firstOnOrAfter, nextSlot, slotAfter, advance, describeRepeat, repeatPhrase, shortRepeat, monthPhrase };
